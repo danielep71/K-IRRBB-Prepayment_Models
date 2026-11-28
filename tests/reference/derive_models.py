@@ -405,6 +405,11 @@ FAIL_SMM: dict[str, tuple[str, ...]] = {
     'zero_low_tail': ('0',) * 5 + FAIL_RISE,
     'low_tail': ('0.0001',) * 5 + FAIL_RISE,
     'steep': ('0.001',) * 7 + ('0.0010001', '0.0199999') + ('0.02',) * 7,
+    # Observed SMM rising to 0.999 (#230): a start can stop on a plateau where the S-curve is saturated.
+    'near_one': ('0.001',) * 5 + ('0.01', '0.05', '0.15', '0.35', '0.6', '0.8', '0.9', '0.95', '0.98', '0.99',
+                                 '0.999'),
+    # A late rise with an interior optimum (#230): a start placed on the saturated plateau stays there.
+    'late_rise': ('0.001',) * 13 + ('0.03', '0.09', '0.1'),
 }
 
 
