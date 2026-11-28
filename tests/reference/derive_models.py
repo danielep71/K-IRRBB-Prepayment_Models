@@ -15,6 +15,8 @@ PRECISION significant digits and shares no code with models.py or rates.py:
   which moves the optimum slightly; Newton's method in decimal, a derivative-based method unlike
   the Nelder-Mead under test, finds the optimum of the rounded data from the design point, and
   the gradient and a finite-difference Hessian (positive definite) confirm it is a minimum.
+* PM1-FAIL-01: the hand-written observed SMMs of FAIL_SMM, one loan-month per bucket and month
+  end, written out as loan-months; the expected outcomes are hand constructions.
 * PM1-DGP-01: the generated sample: binomial counts of FULL prepayments drawn from the model
   SMM at known parameters, with random.Random(seed).random() as the only source of randomness.
 """
@@ -381,6 +383,42 @@ def dgp_sample() -> str:
                 balance = D(20_000 + 200_000 * rng.random()).quantize(D('0.01'))
                 smm = float(model.smm(theta, incentive, age, t, pool))
                 lines.append(f'{t},{incentive},{age},{pool},{loans},{balance},{binomial(loans, smm, rng.random())}')
+    return '\n'.join(lines) + '\n'
+
+
+# ---------------------------------------------------------------------------------------------------------
+# PM1-FAIL-01
+# ---------------------------------------------------------------------------------------------------------
+
+# Hand-constructed samples for a parameter at a numerical boundary (decision M20): one loan-month of
+# balance FAIL_BALANCE per month end from January 2023, at the centre of the 25 bp buckets from -200 to
+# +200 bp, with the observed SMM written below; ramp, burnout and season are neutral (FAIL_ASSUMPTIONS).
+FAIL_BALANCE = D(1_000_000)
+FAIL_BUCKETS = range(-8, 8)
+FAIL_ASSUMPTIONS: dict[str, Any] = {'a_ramp': '0', 'b': '0', 'season': ['1'] * 12}
+FAIL_RISE = ('0.0005', '0.001', '0.002', '0.004', '0.007', '0.01', '0.013', '0.015', '0.016', '0.0165', '0.0167')
+FAIL_SMM: dict[str, tuple[str, ...]] = {
+    'zero_prepayments': ('0',) * 16,
+    'full_prepayment': ('1',) * 16,
+    'flat': ('0.01',) * 16,
+    'step': ('0.001',) * 8 + ('0.02',) * 8,
+    'zero_low_tail': ('0',) * 5 + FAIL_RISE,
+    'low_tail': ('0.0001',) * 5 + FAIL_RISE,
+    'steep': ('0.001',) * 7 + ('0.0010001', '0.0199999') + ('0.02',) * 7,
+}
+
+
+def fail_sample(name: str) -> str:
+    """The PM1-FAIL-01 loan-months of sample name: P = A x SMM, NONE, PARTIAL or FULL by P."""
+    lines = [HEADER]
+    for n, (j, smm) in enumerate(zip(FAIL_BUCKETS, FAIL_SMM[name], strict=True)):
+        prepaid = FAIL_BALANCE * D(smm)
+        if not 0 <= prepaid <= FAIL_BALANCE:
+            raise ValueError('prepayment outside [0, A]')
+        event = 'NONE' if prepaid == 0 else 'FULL' if prepaid == FAIL_BALANCE else 'PARTIAL'
+        incentive = (25 * j + D('12.5')) / 10_000
+        lines.append(f'B{n + 1:03d},MTG_FIX,EUR,{month_end_text(n)},{FAIL_BALANCE},0,0,'
+                     f'{format(prepaid.normalize(), "f")},{event},{incentive},24,1')
     return '\n'.join(lines) + '\n'
 
 

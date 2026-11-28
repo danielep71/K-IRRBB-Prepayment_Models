@@ -1,6 +1,6 @@
 # Validation plan
 
-Status: **accepted on 2026-10-21 (issue #15)**, with every [decision](#decisions) as proposed. All twelve `DATA-*` cases are `Built (Python)` and run through `python tools/check.py` (#41); eleven also have VBA tests, including `DATA-REJECT-01` through the import adapter (#42). The five `RATE-*` cases are `Built (Python)` (#41), the two rate conversions also in VBA, and so are every `INC-*` case, `SCN-FLOOR-01`, `SCN-GAMMA-01`, the six EVE, repricing-gap and measure cases, every model case except `PM1-FAIL-01`, every `CF-*` case, `SCN-BASE-01`, `SCN-MONO-01`, `SCN-LAYER-01` and every common case. A VBA test harness (#42) and workbook build/export tooling (#43) exist, but no Windows Excel build, compile or run evidence exists. The remaining validation checks are planned. Rows marked "#72" cover the EVE and repricing-gap decisions accepted on 2026-10-21; rows marked "#49" cover RENEG successor reconciliation (D11), accepted on 2026-10-26.
+Status: **accepted on 2026-10-21 (issue #15)**, with every [decision](#decisions) as proposed. All twelve `DATA-*` cases are `Built (Python)` and run through `python tools/check.py` (#41); eleven also have VBA tests, including `DATA-REJECT-01` through the import adapter (#42). The five `RATE-*` cases are `Built (Python)` (#41), the two rate conversions also in VBA, and so are every `INC-*` case, `SCN-FLOOR-01`, `SCN-GAMMA-01`, the six EVE, repricing-gap and measure cases, every model case, every `CF-*` case, `SCN-BASE-01`, `SCN-MONO-01`, `SCN-LAYER-01` and every common case. A VBA test harness (#42) and workbook build/export tooling (#43) exist, but no Windows Excel build, compile or run evidence exists. The remaining validation checks are planned. Rows marked "#72" cover the EVE and repricing-gap decisions accepted on 2026-10-21; rows marked "#49" cover RENEG successor reconciliation (D11), accepted on 2026-10-26.
 
 This document is authoritative for what independent validation a prepayment implementation must pass before its results can be relied on: the evidence layers, the validation matrix, out-of-time testing, leakage, segmentation, edge cases and scenario sensitivity. Numerical cases are registered in [TEST_CASES.md](TEST_CASES.md); real-host evidence is defined in [EXCEL_EVIDENCE.md](../EXCEL_EVIDENCE.md). The models and data being validated are specified in the [model contracts](MODEL_CONTRACTS.md) and the [data contract](DATA_CONTRACT.md).
 
@@ -106,13 +106,13 @@ Every case and check carries one status:
 | `Built (Python, VBA)` | Both of the above |
 | `Executed (Excel)` | Passed in an Excel evidence record for the candidate commit, linked |
 
-Today every `DATA-*` case is `Built (Python)`, all of which except `DATA-PIT-02` are `Built (Python, VBA)`, every `RATE-*` case is `Built (Python)`, `RATE-CONV-01` and `RATE-CONV-02` also in VBA, every `INC-*` case, `SCN-FLOOR-01`, `SCN-GAMMA-01`, `EVE-*`, `GAP-*`, `MEAS-01`, `PM0-CALC-01`, `PM1-FORM-01`, `PM1-FIT-01`, `PM1-MIN-01`, `PM1-DGP-01`, every `CF-*` case, `SCN-BASE-01`, `SCN-MONO-01`, every `OOS-*` case, `SEG-ISO-01`, `REPEAT-01`, `PARAM-01` and `SCN-LAYER-01` are `Built (Python)`, and every other case is `Registered`. A status is raised only in the change that delivers it.
+Today every case of the register is `Built (Python)` (#41); every `DATA-*` case except `DATA-PIT-02`, `RATE-CONV-01` and `RATE-CONV-02` are also `Built (Python, VBA)`. A status is raised only in the change that delivers it.
 
 ## Future scope
 
 Delivery is tracked in the open prototype-setup milestone:
 
-1. #41 delivers independent fixtures, expected files and offline references. All DATA and RATE cases are built; the remaining register still needs independent references (decision V4).
+1. #41 delivers independent fixtures, expected files and offline references. Every case of the register has one; the references use the Python standard library only, without the NumPy/SciPy that decision V4 allows.
 2. #42 delivers VBA and the harness. The registry and failure-injection path exist; the remaining W6 operations, accepted-case alignment and real Excel execution are outstanding.
 3. #43 delivers the workbook builder and source round-trip tools. Offline checks pass; Windows Excel build/export/compare evidence is outstanding.
 4. The first complete Excel evidence record must identify one candidate commit and the required host; no release readiness follows from source delivery.
