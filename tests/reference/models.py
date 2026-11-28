@@ -254,7 +254,8 @@ def p_from_curve(curve: Curve) -> list[float]:
 @dataclass(frozen=True)
 class Settings:
     """Recorded fit settings: start values, initial step per parameter in p, tolerances, iteration
-    limit per search, number of restarts, and the eps and K_max of decision M20."""
+    limit per search, number of restarts, and the eps and K_max of decision M20. more_starts are
+    further recorded start values; the fit runs from each and keeps the lowest objective."""
     start: Curve
     steps: tuple[float, ...]
     ftol: float
@@ -263,6 +264,7 @@ class Settings:
     restarts: int
     eps: float
     k_max: float
+    more_starts: tuple[Curve, ...] = ()
 
     def __post_init__(self) -> None:
         if not 0.0 < self.eps < self.k_max < math.inf:
@@ -354,35 +356,47 @@ class Fit:
 
 def fit(rows: Sequence[FitRow], assume: Assumptions, settings: Settings,
         target: Callable[[list[float]], float] | None = None) -> Fit:
-    """Fit c_min, c_max, k and x0 by Nelder-Mead in p, restarting from the best point.
+    """Fit c_min, c_max, k and x0 by Nelder-Mead in p from every recorded start, restarting from the best point.
 
-    Restarts stop early once a restart improves the objective by no more than ftol. A search
-    that hits its iteration limit is non-convergence and a non-finite value is a non-finite
-    objective. Only once every search has converged is the optimum checked against decision
-    M20: a parameter at a numerical boundary. Each failure gives "not estimated" with no
-    parameters and no objective. target replaces the objective of p, for injecting failures.
+    From each start, restarts stop early once a restart improves the objective by no more than
+    ftol; a start whose last allowed restart still improves it by more is non-convergence, since
+    the search has not settled. A search that hits its iteration limit is non-convergence and a
+    non-finite value is a non-finite objective. The optimum is the lowest objective over the starts,
+    so that a start trapped on a plateau (a saturated S-curve, which Nelder-Mead reports as
+    converged) does not decide the fit when another start goes lower. Only once every search has
+    converged is the optimum checked against decision M20: a parameter at a numerical boundary.
+    Each failure gives "not estimated" with no parameters and no objective. target replaces the
+    objective of p, for injecting failures.
     """
     fitted = groups(rows)
 
     def f(p: list[float]) -> float:
         return objective(curve_from_p(p), assume, fitted)
     function = f if target is None else target
-    x = p_from_curve(settings.start)
     iterations = 0
     best: Search | None = None
-    for _ in range(settings.restarts + 1):
-        search = nelder_mead(function, x, settings.steps, settings.ftol, settings.xtol, settings.max_iterations)
-        iterations += search.iterations
-        if search.non_finite:
-            return Fit(False, NON_FINITE, None, None, iterations)
-        if not search.converged:
+    for start in (settings.start, *settings.more_starts):
+        x = p_from_curve(start)
+        local: Search | None = None
+        improved = True
+        for _ in range(settings.restarts + 1):
+            search = nelder_mead(function, x, settings.steps, settings.ftol, settings.xtol, settings.max_iterations)
+            iterations += search.iterations
+            if search.non_finite:
+                return Fit(False, NON_FINITE, None, None, iterations)
+            if not search.converged:
+                return Fit(False, NON_CONVERGENCE, None, None, iterations)
+            improved = local is None or local.f - search.f > settings.ftol
+            if local is None or search.f < local.f:
+                local = search
+            if not improved:
+                break
+            x = local.x
+        if improved and settings.restarts > 0:
             return Fit(False, NON_CONVERGENCE, None, None, iterations)
-        improved = best is None or best.f - search.f > settings.ftol
-        if best is None or search.f < best.f:
-            best = search
-        if not improved:
-            break
-        x = best.x
+        assert local is not None
+        if best is None or local.f < best.f:
+            best = local
     assert best is not None
     optimum = curve_from_p(best.x)
     if boundary_conditions(optimum, settings.eps, settings.k_max):

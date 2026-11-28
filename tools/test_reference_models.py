@@ -55,7 +55,7 @@ def assumptions(spec: dict[str, Any]) -> models.Assumptions:
 def settings(start: dict[str, str], spec: dict[str, Any]) -> models.Settings:
     return models.Settings(curve(start), tuple(float(s) for s in spec['steps']), float(spec['ftol']),
                            float(spec['xtol']), spec['max_iterations'], spec['restarts'], float(spec['eps']),
-                           float(spec['k_max']))
+                           float(spec['k_max']), tuple(curve(s) for s in spec.get('more_starts', ())))
 
 
 def fit_case() -> tuple[list[rates.LoanMonth], list[models.FitRow], dict[str, Any]]:
@@ -273,6 +273,47 @@ class PM1FailCases(Checks):
             with self.subTest(eps=eps, k_max=k_max), self.assertRaises(ValueError):
                 models.Settings(good.start, good.steps, good.ftol, good.xtol, good.max_iterations, good.restarts,
                                 eps, k_max)
+
+    def test_a_plateau_stop_is_not_the_optimum(self) -> None:
+        """#230: on the near_one sample a single start stops where the S-curve is saturated over every
+        incentive, a plateau Nelder-Mead reports as converged. The objective there is far above the
+        objective at a hand-chosen point, without any optimiser, so that stop is not the optimum; the
+        recorded starts of near_one_starts never let it decide the fit."""
+        fixture = fail_fixture()
+        variant = {**fixture['defaults'], **fixture['variants']['near_one_starts']}
+        _, rows = models.read_fit_rows(FIXTURES / variant['data'])
+        assume = assumptions(json.loads((FIXTURES / variant['assumptions']).read_text(encoding='utf-8'))['assumptions'])
+        fitted = models.groups(rows)
+        plateau = models.Curve(0.185797, 0.998666, 2606.33, -0.035996)
+        hand = models.Curve(0.13, 1.0 - 1e-9, 2311.0, -0.00145)
+        incentives = [row.incentive for row in rows]
+        self.assertTrue(all(models.logistic(plateau.k * (i - plateau.x0)) > 1.0 - 1e-15 for i in incentives))
+        self.assertGreater(models.objective(plateau, assume, fitted), 10.0 * models.objective(hand, assume, fitted))
+        alone = models.fit(rows, assume, settings(variant['start'], fixture['defaults']))
+        self.assertTrue(alone.estimated, 'a single default start stops on the plateau (the limitation #230 records)')
+        assert alone.curve is not None and alone.objective is not None
+        self.assertLess(alone.curve.x0, min(incentives))
+        self.assertGreater(alone.objective, 10.0 * models.objective(hand, assume, fitted))
+        self.assertFalse(fail_fit('near_one_starts').estimated)
+
+    def test_the_lowest_objective_over_the_starts_decides(self) -> None:
+        """#230: from a start on the saturated plateau alone the search stops far above the optimum; with the
+        default start recorded too, the fit keeps the lower objective, inside the incentives."""
+        fixture = fail_fixture()
+        variant = {**fixture['defaults'], **fixture['variants']['plateau_start_with_default']}
+        _, rows = models.read_fit_rows(FIXTURES / variant['data'])
+        assume = assumptions(json.loads((FIXTURES / variant['assumptions']).read_text(encoding='utf-8'))['assumptions'])
+        incentives = [row.incentive for row in rows]
+        trapped = models.fit(rows, assume, settings(variant['start'], fixture['defaults']))
+        alone = models.fit(rows, assume, settings(variant['more_starts'][0], fixture['defaults']))
+        both = fail_fit('plateau_start_with_default')
+        assert trapped.objective is not None and alone.objective is not None and both.objective is not None
+        assert both.curve is not None and trapped.curve is not None
+        self.assertGreater(trapped.objective, 1000.0 * alone.objective)
+        self.assertLess(trapped.curve.x0, min(incentives))
+        self.assertEqual(both.objective, alone.objective)
+        self.assertEqual(both.iterations, trapped.iterations + alone.iterations, 'every recorded start runs')
+        self.assertTrue(min(incentives) <= both.curve.x0 <= max(incentives))
 
     def test_fixture_samples_equal_their_construction(self) -> None:
         folder = FIXTURES / 'PM1-FAIL-01'

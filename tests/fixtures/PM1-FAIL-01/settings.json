@@ -41,6 +41,25 @@
     "optimum_k_eps_at_boundary": {"injected_optimum": {"c_min": "0.015", "c_max": "0.32", "k": "0.000000999", "x0": "0.003"}},
     "optimum_k_eps_inside": {"injected_optimum": {"c_min": "0.015", "c_max": "0.32", "k": "0.000001001", "x0": "0.003"}},
     "optimum_k_max_at_boundary": {"injected_optimum": {"c_min": "0.015", "c_max": "0.32", "k": "10010", "x0": "0.003"}},
-    "optimum_k_max_inside": {"injected_optimum": {"c_min": "0.015", "c_max": "0.32", "k": "9990", "x0": "0.003"}}
+    "optimum_k_max_inside": {"injected_optimum": {"c_min": "0.015", "c_max": "0.32", "k": "9990", "x0": "0.003"}},
+    "near_one_starts": {
+      "data": "PM1-FAIL-01/near_one.csv",
+      "assumptions": "PM1-FAIL-01/assumptions.json",
+      "more_starts": [
+        {"c_min": "0.01", "c_max": "0.9", "k": "300", "x0": "0.01"},
+        {"c_min": "0.001", "c_max": "0.99", "k": "500", "x0": "0.008"}
+      ]
+    },
+    "near_one_still_improving": {
+      "data": "PM1-FAIL-01/near_one.csv",
+      "assumptions": "PM1-FAIL-01/assumptions.json",
+      "start": {"c_min": "0.001", "c_max": "0.99", "k": "500", "x0": "0.008"}
+    },
+    "plateau_start_with_default": {
+      "data": "PM1-FAIL-01/late_rise.csv",
+      "assumptions": "PM1-FAIL-01/assumptions.json",
+      "start": {"c_min": "0.05", "c_max": "0.5", "k": "3000", "x0": "-0.05"},
+      "more_starts": [{"c_min": "0.05", "c_max": "0.5", "k": "100", "x0": "0"}]
+    }
   }
 }
