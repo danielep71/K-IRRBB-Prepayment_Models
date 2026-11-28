@@ -649,8 +649,11 @@ def settings_from(data: Mapping[str, object]) -> Settings:
     parse = date.fromisoformat
     windows = Windows(parse(w['data_start']), parse(w['data_end']), parse(w['estimation_start']),
                       parse(w['estimation_end']), parse(w['test_start']), parse(w['test_end']))
+    include_reneg = data.get('include_reneg', False)
+    if not isinstance(include_reneg, bool):
+        raise ValueError(f'include_reneg must be true or false: {include_reneg!r}')
     return Settings(windows, str(data['commit']), str(data['timestamp']),
-                    tuple(data['curve_series']))  # type: ignore[arg-type]
+                    tuple(data['curve_series']), include_reneg)  # type: ignore[arg-type]
 
 
 def run_fingerprints(spec_path: Path, settings: Settings) -> dict[str, str]:

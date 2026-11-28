@@ -425,6 +425,17 @@ class FreezeCases(unittest.TestCase):
             self.assertEqual(dict(parameters.diagnostics), {n: str(want[n]) for n in
                                                             ('month_ends', 'loan_months', 'full_events')})
 
+    def test_the_reneg_setting_is_kept(self) -> None:
+        """A run setting includes RENEG (data decision D4) only when it says so; it is recorded as given."""
+        base = dict(self.spec['settings'])
+        self.assertFalse(pipeline.settings_from(base).include_reneg)
+        for value in (True, False):
+            settings = pipeline.settings_from({**base, 'include_reneg': value})
+            self.assertIs(settings.include_reneg, value)
+            self.assertIn(('include_reneg', str(value).lower()), settings.recorded())
+        with self.assertRaises(ValueError):
+            pipeline.settings_from({**base, 'include_reneg': 'yes'})
+
     def test_a_group_without_loan_months_is_reported_not_estimated(self) -> None:
         """A segment and currency in the estimation view with no risk-set loan-month in the window is
         below the minimum sample: it is reported as not estimated, never left out."""
