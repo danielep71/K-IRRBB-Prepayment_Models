@@ -1,6 +1,6 @@
 # Model contracts
 
-Status: **accepted on 2026-10-21 (issue #14)**, with every [decision](#decisions) as proposed. Regulatory figures name their source in the [source register](SOURCES.md); every figure resting on an unverified source is provisional and may not be implemented as a rule until the source is verified. The regulatory sources were verified on 2026-11-12 (#45). The [EVE sensitivity and repricing gap](#eve-sensitivity-and-repricing-gap) section and decisions M12–M18 were **accepted on 2026-10-21 (issue #72)**.
+Status: **accepted on 2026-10-21 (issue #14)**, with every [decision](#decisions) as proposed. Decisions M19–M24, which settle points the reference cases of #41 found open, were accepted on 2026-11-28. Regulatory figures name their source in the [source register](SOURCES.md); every figure resting on an unverified source is provisional and may not be implemented as a rule until the source is verified. The regulatory sources were verified on 2026-11-12 (#45). The [EVE sensitivity and repricing gap](#eve-sensitivity-and-repricing-gap) section and decisions M12–M18 were **accepted on 2026-10-21 (issue #72)**.
 
 This document is authoritative for the prepayment-rate conventions, the candidate models, the rate incentive, estimation and failure handling, projected behavioural cash flows, EVE sensitivity and the repricing gap, scenario and parameter outputs, and the separation of statistical estimates, behavioural assumptions and regulatory overlays. Inputs come from the [data contract](DATA_CONTRACT.md). Validation thresholds and evidence are in the [validation plan](VALIDATION_PLAN.md).
 
@@ -65,7 +65,7 @@ I(i,t) = client_rate(i,t-1) - [ R(t-L, T(i,t)) + m ] - penalty(i,t)
 | `m` | New-business margin over the market rate (decision M5) | Behavioural assumption or estimate |
 | `penalty` | `PCT`: `penalty_value / max(T, 1)`. `MONTHS_INTEREST`: `penalty_value x client_rate / 12 / max(T, 1)`. `NONE`: 0 | Data, with the annualisation an assumption |
 
-Whether `R` is a par (swap) rate or a zero rate, and its compounding, is decision M3; the prototype uses a zero rate. `FLOAT` loans and `RESET` loans past `fixed_until` have no refinancing incentive in this version.
+Whether `R` is a par (swap) rate or a zero rate, and its compounding, is decision M3; the prototype uses a zero rate. `R` enters the incentive as quoted on its configured series, with no compounding conversion (decision M19). `FLOAT` loans and `RESET` loans past `fixed_until` have no refinancing incentive in this version.
 
 Other drivers, all computed from the point-in-time view:
 
@@ -113,7 +113,7 @@ Whether `PM1` fits total SMM or separate curves for partial and full prepayment 
 - **Predicted bucket value** (decision M11): for each bucket and month, `sum_i A(i,t) x SMM_model(i,t) / sum_i A(i,t)` over its loan-months, each loan evaluated at its own incentive, age, calendar month and burnout. The curve is never evaluated at the bucket midpoint.
 - **Constraints** are enforced by parametrisation: `c_min = logistic(p1)`, `c_max = c_min + (1 - c_min) x logistic(p2)`, `k = exp(p3)`, `x0 = p4`.
 - **Optimiser:** Nelder–Mead with recorded start values, initial step, tolerance, iteration limit and number of restarts. Settings are deterministic; the same data and settings give the same parameters.
-- **Failure:** non-convergence, a parameter at a numerical boundary, or a non-finite objective means the model is **not estimated** for that segment and currency. The run reports why. A failed fit is never replaced by default values without a recorded behavioural assumption.
+- **Failure:** non-convergence, a parameter at a numerical boundary (decision M20), or a non-finite objective means the model is **not estimated** for that segment and currency. The run reports why. A failed fit is never replaced by default values without a recorded behavioural assumption.
 
 ### Diagnostics reported
 
@@ -126,9 +126,9 @@ Each loan is projected monthly from the as-of date on the contractual schedule:
 1. interest for the month at `client_rate / 12` on the opening balance;
 2. scheduled principal on payment months, from the amortisation type and the balance after earlier prepayments;
 3. prepayment `SMM(i,k) x (opening balance - scheduled principal)`;
-4. final repayment at maturity; for `RESET` and `FLOAT` loans, the balance at the next reset is a repricing cash flow.
+4. final repayment at maturity; for `RESET` and `FLOAT` loans, the balance at the next reset is a repricing cash flow. In the reset month, scheduled principal and prepayment are projected as in any month and the remaining balance reprices; a reset in the maturity month is the final repayment (decision M22).
 
-After a prepayment an annuity is re-amortised over the remaining term, keeping the maturity and lowering the instalment (decision M6). Penalty income is not projected.
+After a prepayment an annuity is re-amortised over the remaining term, keeping the maturity and lowering the instalment (decision M6). An annuity paid every `p` months uses the periodic rate `client_rate x p / 12` (decision M21). Penalty income is not projected.
 
 Outputs per segment, currency, scenario and month: opening balance, interest, scheduled principal, prepaid principal, repricing principal and closing balance, with conservation `opening = scheduled + prepaid + repricing + closing` checked to 0.005 currency units.
 
@@ -145,7 +145,7 @@ A scenario is a shocked refinancing curve applied at the as-of date and held. It
 
 ## Regulatory overlay
 
-Overlays are applied after the fit, change no fitted parameter and are labelled in every output.
+Overlays are applied after the fit, change no fitted parameter and are labelled in every output with the layer `INTERNAL` or `STANDARDISED` (decision M24).
 
 | Overlay | Rule | Source | Status |
 | --- | --- | --- | --- |
@@ -259,3 +259,9 @@ Each model needs independent expected values with stated tolerances, an out-of-t
 | M16 | ΔEVE / Tier 1 and indicator | `-worst dEVE / Tier1` in the Tier 1 currency only; indicator above 0.15; overlay, provisional | Accepted 2026-10-21 (#72) |
 | M17 | Repricing gap | 19 `REG-1` buckets, upper bound inclusive; principal only; `CONTRACT`, `BASE` and each scenario; reset balances at the next reset | Accepted 2026-10-21 (#72) |
 | M18 | Other measures | Weighted average repricing time (repricing principal at the next reset), effective duration from the parallel shocks, projected CPR by compounding pool SMM | Accepted 2026-10-21 (#72) |
+| M19 | Refinancing rate in the incentive | `R` enters the incentive as quoted on its configured series, interpolated linearly in rate and flat outside; no compounding conversion. Amends M3 | Accepted 2026-11-28 (#41) |
+| M20 | `PM1` parameter at a numerical boundary | Not estimated when, at the optimum, `c_min <= eps`, `c_max >= 1 - eps`, `c_max - c_min <= eps`, `k <= eps` or `k >= K_max`, with `eps` and `K_max` recorded in the fit settings | Accepted 2026-11-28 (#41) |
+| M21 | Annuity paid every `p` months | Periodic rate `client_rate x p / 12`, consistent with monthly interest at `client_rate / 12` on a balance unchanged between payments | Accepted 2026-11-28 (#41) |
+| M22 | Reset month of a `RESET` or `FLOAT` loan | Scheduled principal and prepayment as in any month; the remaining balance reprices; a reset in the maturity month is the final repayment | Accepted 2026-11-28 (#41) |
+| M23 | Scenario monotonicity | Required of each loan's CPR (parallel up no higher than `BASE`, parallel down no lower, every month); the pool CPR is not required to be monotone, because balances weight loans differently by scenario | Accepted 2026-11-28 (#41) |
+| M24 | Layer labels | Every scenario and forecast output carries `INTERNAL` or `STANDARDISED`; `CONTRACT` and user-defined shocks are produced only in `INTERNAL` | Accepted 2026-11-28 (#41) |

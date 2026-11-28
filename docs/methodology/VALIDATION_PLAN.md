@@ -43,7 +43,7 @@ The estimation and test windows are set in the [model contracts](MODEL_CONTRACTS
 1. Estimate once on the estimation window and freeze the parameter set. A recalibration is a separate run, never part of the test.
 2. Each month end in the test window is a forecast origin. From each origin, project the loans in the point-in-time view with the frozen parameters and the market curve observed at the origin.
 3. Score per segment and currency, at horizons 1 to 12 months:
-   - bias and mean absolute error of monthly pool SMM, balance-weighted;
+   - bias (forecast minus realised, decision V7) and mean absolute error of monthly pool SMM, balance-weighted;
    - error of the cumulative prepaid amount over the horizon, as a share of the realised amount; when the realised amount is zero, the absolute error in currency units instead, with the pair classified `ZERO_REALISED`;
    - the same scores for `PM0`, so `PM1` is always compared with the benchmark.
 4. Score an (origin, horizon) pair only when the month end `h` months after the origin lies inside the data window. Every other pair is classified `INCOMPLETE` and reported with its count; it is never scored and never silently dropped.
@@ -127,3 +127,4 @@ Delivery is tracked in the open prototype-setup milestone:
 | V4 | Reference tooling | Python with pinned NumPy/SciPy, offline only, never a runtime dependency | Accepted 2026-10-21 |
 | V5 | `PM1` fit tolerance | Parameters `rel 1e-6` and objective `rel 1e-9` against the independent optimiser | Accepted 2026-10-21 |
 | V6 | Status vocabulary | The four statuses above | Accepted 2026-10-21 |
+| V7 | Score signs | Bias is forecast minus realised; the cumulative prepaid error is (forecast - realised) / realised, both positive when the model over-forecasts | Accepted 2026-11-28 (#41) |
