@@ -1,12 +1,15 @@
 """Built (Python) cash-flow and scenario cases: run the references on each fixture and compare with its expected file.
 
 CF-SCHED-01, CF-PREPAY-01 and CF-RESET-01 compare projected months with values derived exactly
-by derive_cashflows.py; CF-CONS-01 checks conservation on every projected month; SCN-BASE-01 and
-SCN-MONO-01 are property tests with hand-derived views and negative controls, as DATA-PIT-02.
+by derive_cashflows.py (annuities paid every p months under decision M21, the reset month under
+M22); CF-CONS-01 checks conservation on every projected month; SCN-BASE-01 and SCN-MONO-01 are
+property tests with hand-derived views and negative controls, as DATA-PIT-02, and SCN-MONO-01
+also shows that the pool CPR is not required to be monotone (M23).
 """
 from __future__ import annotations
 
 import json
+import math
 import random
 import sys
 import unittest
@@ -77,6 +80,20 @@ class Schedules(unittest.TestCase):
             self.assertLess(max(instalments) - min(instalments), 1e-8, loan_id)
         for loan_id in ('S-LIN-1', 'S-LIN-3', 'S-LIN-6', 'S-LIN-12'):
             self.assertEqual(len({round(m.scheduled, 6) for m in results[loan_id] if m.scheduled}), 1, loan_id)
+        # M21: an annuity paid every p months keeps monthly interest at client_rate / 12; on a balance unchanged
+        # between payments the interest of a whole period adds up to the periodic rate client_rate x p / 12, so
+        # the interest and principal paid over each whole projected period are level.
+        loans, _ = book(FIXTURES / 'CF-SCHED-01')
+        for loan_id in ('S-ANN-3', 'S-ANN-6', 'S-ANN-12', 'S-ANN-3-ZERO', 'S-ANN-6-TINY', 'S-ANN-12-NEG'):
+            months, step = results[loan_id], loans[loan_id].payment_months
+            self.assertIn(step, (3, 6, 12), loan_id)
+            paid = [i for i, m in enumerate(months) if m.scheduled]
+            self.assertEqual(paid[-1], len(months) - 1, loan_id)
+            self.assertEqual({b - a for a, b in zip(paid, paid[1:])}, {step}, loan_id)
+            periods = [(a + 1, b) for a, b in zip([-1, *paid], paid) if b - a == step]
+            self.assertGreaterEqual(len(periods), 4 if step < 12 else 2, loan_id)
+            totals = [math.fsum(m.interest for m in months[a:b + 1]) + months[b].scheduled for a, b in periods]
+            self.assertLess(max(totals) - min(totals), 1e-8, loan_id)
 
     def test_cf_prepay_01(self) -> None:
         results = self.assert_book('CF-PREPAY-01')
@@ -100,22 +117,36 @@ class Schedules(unittest.TestCase):
     def test_cf_reset_01(self) -> None:
         results = self.assert_book('CF-RESET-01')
         loans, positions = book(FIXTURES / 'CF-RESET-01')
+        at_maturity = set()
         for position in positions:
             loan_id, as_of = position.loan.loan_id, position.as_of_date
             months = results[loan_id]
+            last = months[-1]
             reset = cashflows.next_reset(loans[loan_id], as_of)
             maturity = cashflows.month_end(loans[loan_id].maturity_date)
             self.assertIsNotNone(reset, loan_id)
             if reset is not None and reset < maturity:
-                # The balance leaves as repricing principal at the next reset; nothing is projected after it.
-                self.assertEqual(months[-1].as_of_date, reset, loan_id)
-                self.assertEqual(months[-1].repricing, months[-1].opening, loan_id)
-                self.assertGreater(months[-1].repricing, 0.0, loan_id)
-                self.assertEqual(months[-1].closing, 0.0, loan_id)
+                # M22: scheduled principal and prepayment as in any month, then the balance left reprices at the
+                # next reset; nothing is projected after it.
+                self.assertEqual(last.as_of_date, reset, loan_id)
+                self.assertEqual(last.repricing, last.opening - last.scheduled - last.prepaid, loan_id)
+                self.assertEqual(last.prepaid, last.smm * (last.opening - last.scheduled), loan_id)
+                self.assertGreater(last.repricing, 0.0, loan_id)
+                self.assertEqual(last.closing, 0.0, loan_id)
             else:
-                self.assertEqual(months[-1].as_of_date, maturity, loan_id)
-                self.assertEqual(months[-1].scheduled, months[-1].opening, loan_id)
+                # A reset in the maturity month, or after it, is the final repayment: nothing reprices.
+                self.assertEqual(last.as_of_date, maturity, loan_id)
+                self.assertEqual((last.scheduled, last.prepaid, last.repricing), (last.opening, 0.0, 0.0), loan_id)
+                if reset == maturity:
+                    at_maturity.add(loan_id)
             self.assertEqual([m.repricing for m in months[:-1]], [0.0] * (len(months) - 1), loan_id)
+        # The fixture holds reset months with scheduled principal and a positive SMM (monthly annuity, monthly
+        # linear, quarterly annuity) and resets in the maturity month with a positive SMM there.
+        for loan_id in ('R7', 'R8', 'R11'):
+            last = results[loan_id][-1]
+            self.assertTrue(last.scheduled > 0.0 and last.smm > 0.0 and last.prepaid > 0.0, loan_id)
+        self.assertEqual(at_maturity, {'R9', 'R10'})
+        self.assertTrue(all(results[loan_id][-1].smm > 0.0 for loan_id in at_maturity))
 
     def test_expected_values_equal_their_derivation(self) -> None:
         derived = derive_cashflows.derive()
@@ -123,34 +154,37 @@ class Schedules(unittest.TestCase):
             self.assertEqual(expected(case)['loans'], derived[case]['loans'], case)
         for case in ('SCN-BASE-01', 'SCN-MONO-01'):
             self.assertEqual(expected(case)['views'], derived[case]['views'], case)
+        self.assertEqual(expected('SCN-MONO-01')['pool_out_of_order'], derived['SCN-MONO-01']['pool_out_of_order'])
 
 
 class ContractQuestions(unittest.TestCase):
     """Treatments the contract leaves open are refused, never chosen (see tests/reference/README.md)."""
 
-    def project(self, subject: Loan, cpr: float = 0.0, as_of: date = date(2024, 1, 31)) -> None:
+    def project(self, subject: Loan, cpr: float = 0.0, as_of: date = date(2024, 1, 31)) -> list[Month]:
         months = cashflows.projection_months(subject, as_of)
-        cashflows.project(Position(subject, as_of, 1000.0, 0.03), [cpr] * len(months))
+        return cashflows.project(Position(subject, as_of, 1200.0, 0.03), [cpr] * len(months))
 
     def test_open_schedule_questions_are_refused(self) -> None:
-        for payment_months in (3, 6, 12):
-            with self.assertRaises(ContractQuestion):
-                self.project(loan('ANNUITY', payment_months))
-        with self.assertRaises(ContractQuestion):    # 14-month term: origination and maturity anchors differ
-            self.project(loan('LINEAR', 3, origination=date(2023, 11, 15)))
+        for amortisation in ('ANNUITY', 'LINEAR'):
+            with self.assertRaises(ContractQuestion):    # 14-month term: origination and maturity anchors differ
+                self.project(loan(amortisation, 3, origination=date(2023, 11, 15)))
         self.project(loan('BULLET', 3, origination=date(2023, 11, 15)))    # a bullet has no such question
 
-    def test_open_reset_questions_are_refused(self) -> None:
-        floating = loan('LINEAR', 1, 'FLOAT', origination=date(2023, 1, 15), reset_months=3)
-        with self.assertRaises(ContractQuestion):    # the reset month is a monthly payment month
-            self.project(floating)
-        bullet = loan('BULLET', 1, 'FLOAT', origination=date(2023, 1, 15), reset_months=3)
-        self.project(bullet)
-        with self.assertRaises(ContractQuestion):    # a positive SMM in the reset month
-            self.project(bullet, cpr=0.1)
-        with self.assertRaises(ContractQuestion):    # a reset in the maturity month
-            self.project(loan('BULLET', 1, 'FLOAT', origination=date(2024, 1, 15), maturity=date(2024, 4, 20),
-                              reset_months=3))
+    def test_decided_questions_are_projected(self) -> None:
+        for payment_months in (3, 6, 12):    # M21: periodic rate client_rate x p / 12
+            months = self.project(loan('ANNUITY', payment_months))
+            self.assertEqual(len([m for m in months if m.scheduled]), 12 // payment_months)
+            self.assertLess(abs(months[-1].closing), 1e-9)
+        # M22: a reset month that is a payment month with a positive SMM (April 2024) ...
+        months = self.project(loan('LINEAR', 1, 'FLOAT', origination=date(2023, 1, 15), reset_months=3), cpr=0.1)
+        last = months[-1]
+        self.assertEqual(last.as_of_date, date(2024, 4, 30))
+        self.assertTrue(last.scheduled > 0.0 and last.prepaid > 0.0 and last.repricing > 0.0)
+        # ... and a reset in the maturity month, which is the final repayment.
+        months = self.project(loan('LINEAR', 1, 'FLOAT', origination=date(2024, 1, 15), maturity=date(2024, 4, 20),
+                                   reset_months=3), cpr=0.1)
+        self.assertEqual(months[-1].as_of_date, date(2024, 4, 30))
+        self.assertEqual((months[-1].scheduled, months[-1].repricing), (months[-1].opening, 0.0))
 
     def test_open_scenario_questions_are_refused(self) -> None:
         season = (1.0,) * 12
@@ -202,13 +236,11 @@ class Conservation(unittest.TestCase):
         for trial in range(spec['trials']):
             results: Results = {}
             for position in positions:
-                reset = cashflows.next_reset(position.loan, position.as_of_date)
                 path = []
-                for when in cashflows.projection_months(position.loan, position.as_of_date):
+                for _ in cashflows.projection_months(position.loan, position.as_of_date):
                     draw = rng.random()
-                    cpr = 0.0 if draw < generator['zero_share'] else 1.0 if draw < generator['zero_share'] + \
-                        generator['full_share'] else round(rng.uniform(0.0, generator['max_cpr']), 6)
-                    path.append(0.0 if when == reset else cpr)
+                    path.append(0.0 if draw < generator['zero_share'] else 1.0 if draw < generator['zero_share'] +
+                                generator['full_share'] else round(rng.uniform(0.0, generator['max_cpr']), 6))
                 results[position.loan.loan_id] = cashflows.project(position, path)
             with self.subTest(trial=trial):
                 self.assert_conserved(loans, results, tolerance, f'trial {trial}')
@@ -220,8 +252,9 @@ class Conservation(unittest.TestCase):
                 for key, opening in opened.items():
                     self.assertLessEqual(gap(Fraction(spec['opening_balances'][key]), [opening]), tolerance, key)
                 for loan_id, month_end in spec['repricing_months'].items():
-                    last = results[loan_id][-1]
-                    self.assertEqual((last.as_of_date.isoformat(), last.repricing), (month_end, last.opening))
+                    last = results[loan_id][-1]    # M22: what scheduled principal and prepayment leave reprices
+                    self.assertEqual((last.as_of_date.isoformat(), last.repricing, last.closing),
+                                     (month_end, last.opening - last.scheduled - last.prepaid, 0.0))
                 lifetime: dict[str, list[float]] = {}
                 for loan_id, months in results.items():
                     key = f'{loans[loan_id].segment}|{loans[loan_id].currency}'
@@ -315,8 +348,34 @@ def monotone(lower: Results, higher: Results) -> bool:
 
 
 class ScenarioMonotone(ScenarioCase):
-    """SCN-MONO-01: parallel up gives CPR no higher than BASE in every month; parallel down no lower."""
+    """SCN-MONO-01: parallel up gives each loan's CPR no higher than BASE in every month; parallel down no lower (M23)."""
     case = 'SCN-MONO-01'
+
+    def test_pool_cpr_is_not_required_monotone(self) -> None:
+        """M23 requires the order of each loan's CPR only: a pool CPR can leave it, as this book shows."""
+        folder = FIXTURES / self.spec['pool_fixture']
+        loans, positions = book(folder)
+        settings = scenarios.read_settings(folder / 'settings.csv')
+        curve = scenarios.read_curve(folder / 'market_rates.csv', positions[0].as_of_date)
+        shock = float(self.spec['pool_shock'])
+        runs = {'PAR_DOWN': scenarios.run(positions, scenarios.shocked_curve(curve, -shock), settings),
+                'BASE': scenarios.run(positions, curve, settings),
+                'PAR_UP': scenarios.run(positions, scenarios.shocked_curve(curve, shock), settings)}
+        self.assertTrue(monotone(runs['PAR_UP'], runs['BASE']))
+        self.assertTrue(monotone(runs['BASE'], runs['PAR_DOWN']))
+        # Pool SMM = sum prepaid / sum (opening - scheduled) per segment, currency and month with exposure; pool CPR
+        # is an increasing function of it.
+        pools: dict[str, dict[str, float]] = {}
+        for name, results in runs.items():
+            totals = cashflows.aggregate(loans, results)
+            self.assertEqual(len({(segment, currency) for segment, currency, _ in totals}), 1)
+            pools[name] = {when.isoformat(): sums[3] / (sums[0] - sums[2]) for (_, _, when), sums in totals.items()
+                           if sums[0] - sums[2] > 0.0}
+        want = self.spec['pool_out_of_order']
+        months = sorted(pools['BASE'])
+        self.assertEqual([m for m in months if pools['PAR_UP'][m] > pools['BASE'][m]], want['up_above_base'])
+        self.assertEqual([m for m in months if pools['PAR_DOWN'][m] < pools['BASE'][m]], want['down_below_base'])
+        self.assertTrue(want['up_above_base'] and want['down_below_base'])
 
     def test_views(self) -> None:
         shock = float(self.spec['view_shock'])
