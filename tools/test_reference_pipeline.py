@@ -576,7 +576,7 @@ class ScoreCases(unittest.TestCase):
             with self.subTest(horizon=horizon):
                 self.assertEqual((got.scored, got.incomplete, got.zero_realised),
                                  (want['scored'], want['incomplete'], want['zero_realised']))
-                for name in ('mae', 'abs_bias'):
+                for name in ('mae', 'bias'):
                     value = getattr(got, name)
                     if want[name] is None:
                         self.assertIsNone(value)
@@ -594,6 +594,26 @@ class ScoreCases(unittest.TestCase):
         self.assertGreaterEqual(len(beyond), 2)
         for horizon in {p.horizon for p in self.pairs}:
             self.assertEqual(len({p.realised_available for p in self.pairs if p.horizon == horizon}), 1)
+
+    def test_signs_are_pinned(self) -> None:
+        """V7: an over-forecast gives a positive bias and cumulative error, an under-forecast a negative one.
+        The pinned values hold both signs, so a flipped sign or a magnitude cannot pass the hand case."""
+        wanted = self.spec['by_horizon'].values()
+        biases = [Fraction(w['bias']) for w in wanted if w['bias'] is not None]
+        relative = [Fraction(value) for w in wanted for kind, value in w['cumulative'].values() if kind == 'relative']
+        for name, values in (('bias', biases), ('cumulative', relative)):
+            with self.subTest(score=name):
+                self.assertTrue(any(v > 0 for v in values) and any(v < 0 for v in values), values)
+        # One pair scored alone: forecast above realised is positive, below is negative, in both scores.
+        origin = self.origins[0]
+        for forecast, realised, sign in (('0.02', '0.01', 1), ('0.01', '0.02', -1)):
+            pair = pipeline.Pair(origin, 1, Fraction(forecast), Fraction(realised), Fraction(forecast) * 1000,
+                                 Fraction(realised) * 1000, Fraction(100_000))
+            got = pipeline.score([pair], [origin], self.data_end, 1)[1]
+            assert got.bias is not None and got.cumulative is not None
+            with self.subTest(forecast=forecast, realised=realised):
+                self.assertEqual(got.bias, sign * Fraction('0.01'))
+                self.assertEqual(got.cumulative[origin.isoformat()], ('relative', sign * Fraction('0.01') / Fraction(realised)))
 
     def test_a_complete_pair_is_never_dropped(self) -> None:
         kept = [p for p in self.pairs if (p.origin, p.horizon) != (self.origins[0], 1)]
@@ -804,45 +824,87 @@ class ParameterCases(unittest.TestCase):
 
 
 class LayerCases(unittest.TestCase):
-    """SCN-LAYER-01: overlays change no fitted parameter, and every output is labelled with its layer."""
+    """SCN-LAYER-01: overlays change no fitted parameter, every scenario and forecast output is labelled
+    INTERNAL or STANDARDISED, and CONTRACT and user-defined shocks are produced only in INTERNAL (M24)."""
 
     def setUp(self) -> None:
         self.spec = expected('SCN-LAYER-01')
+        self.internal, self.standardised = self.spec['layers']
+        self.shocks = [pipeline.UserShock(s['name'], s['shape'], s['size_bp']) for s in self.spec['user_shocks']]
 
     def fresh_run(self) -> pipeline.Run:
         run = base_run(self.spec)
         return dataclasses.replace(run, parameter_sets=dict(run.parameter_sets), forecasts=dict(run.forecasts))
 
+    def test_labels_are_spelt_as_the_contract_names_them(self) -> None:
+        self.assertEqual((pipeline.INTERNAL, pipeline.STANDARDISED), (self.internal, self.standardised))
+        for f in self.fresh_run().forecasts.values():
+            self.assertEqual(f.layer, self.internal)
+
     def test_hand_instance(self) -> None:
         run = self.fresh_run()
-        rows = pipeline.scenario_rows(run, pipeline.SUPERVISORY, True)
-        self.assertEqual(len(rows), len(run.parameter_sets) * 7 * 2)
+        request = self.spec['request']
+        rows = pipeline.scenario_rows(run, request['scenarios'], request['standardised'], self.shocks)
+        self.assertEqual(len(rows), len(run.parameter_sets) * len(self.spec['rows']))
+        for group in run.parameter_sets:
+            mine = sorted([r.scenario, r.layer] for r in rows if (r.segment, r.currency) == group)
+            self.assertEqual(mine, sorted(self.spec['rows']), group)
+        # A user-defined shock is recorded on each of its rows (the spelling is the reference's own).
+        records = {s.name: s.record() for s in self.shocks}
+        self.assertEqual(len(set(records.values())), len(self.shocks))
+        for r in rows:
+            self.assertEqual(r.shock, records.get(r.scenario, ''), r)
         for r in rows:
             group = (r.segment, r.currency)
             pm0 = Fraction(self.spec['parameters'][key(group)]['pm0_cpr'])
             self.assertEqual(r.parameter_set_id, run.parameter_sets[group].id)
-            if r.layer == pipeline.INTERNAL or r.scenario == 'BASE':
+            if r.scenario == 'CONTRACT':
+                self.assertEqual((r.layer, r.gamma, r.smm), (self.internal, '', 0.0), r)
+                self.assertTrue(within(r.cpr, self.spec['contract_cpr']), r)
+            elif r.layer == self.internal or r.scenario == 'BASE':
                 self.assertEqual((r.gamma, r.cpr), ('', run.parameter_sets[group].value('cpr')), r)
-                continue
-            gamma = Fraction(self.spec['gamma'][r.scenario])
-            self.assertEqual(Fraction(r.gamma), gamma)
-            self.assertTrue(within(r.cpr, str(min(Fraction(1), gamma * pm0))), r)
+                self.assertTrue(within(r.cpr, str(pm0)), r)
+            else:
+                gamma = Fraction(self.spec['gamma'][r.scenario])
+                self.assertEqual(Fraction(r.gamma), gamma)
+                self.assertTrue(within(r.cpr, str(min(Fraction(1), gamma * pm0))), r)
         self.assertEqual(self.problems(run, dict(run.parameter_sets), pipeline.export_parameters(run), rows), [])
+
+    def test_contract_and_user_shocks_are_refused_in_standardised(self) -> None:
+        """An explicit request for CONTRACT or a user-defined shock in STANDARDISED is refused; the same
+        request in INTERNAL is answered."""
+        internal_only: list[str | pipeline.UserShock] = ['CONTRACT', *self.shocks]
+        for group, parameters in sorted(self.fresh_run().parameter_sets.items()):
+            for scenario in internal_only:
+                with self.subTest(group=group, scenario=scenario):
+                    with self.assertRaises(ValueError):
+                        pipeline.scenario_layer_row(parameters, scenario, self.standardised)
+                    self.assertEqual(pipeline.scenario_layer_row(parameters, scenario, self.internal).layer,
+                                     self.internal)
+            for layer in ('', 'internal_model', 'standardised_multiplier'):
+                with self.subTest(group=group, layer=layer), self.assertRaises(ValueError):
+                    pipeline.scenario_layer_row(parameters, 'BASE', layer)
 
     def problems(self, run: pipeline.Run, before: dict[Group, pipeline.ParameterSet], export: bytes,
                  rows: Sequence[pipeline.ScenarioRow]) -> list[str]:
         found = []
         if run.parameter_sets != before or pipeline.export_parameters(run) != export:
             found.append('a parameter set changed')
-        layers = set(self.spec['layers'])
+        layers, internal_only = set(self.spec['layers']), set(self.spec['internal_only'])
         for r in rows:
             if r.layer not in layers or r.parameter_set_id != run.parameter_sets[(r.segment, r.currency)].id:
                 found.append(f'scenario row {r}')
+            if r.layer != self.internal and (r.scenario in internal_only or r.shock):
+                found.append(f'internal-only scenario in another layer {r}')
         for name, data in (('scenarios', pipeline.export_scenarios(rows)),
                            ('forecasts', pipeline.export_forecasts(run))):
             lines = [line.split(',') for line in data.decode('ascii').splitlines()]
             column = lines[0].index('layer')
             found += [f'{name} row {line}' for line in lines[1:] if line[column] not in layers]
+            if name == 'scenarios':
+                scenario = lines[0].index('scenario')
+                found += [f'{name} row {line}' for line in lines[1:]
+                          if line[scenario] in internal_only and line[column] != self.internal]
         found += [f'value {v}' for p in run.parameter_sets.values() for v in p.values
                   if v.layer not in pipeline.VALUE_LAYERS]
         return found
@@ -853,13 +915,22 @@ class LayerCases(unittest.TestCase):
             run = self.fresh_run()
             before, export = dict(run.parameter_sets), pipeline.export_parameters(run)
             scenarios = rng.sample(pipeline.SUPERVISORY, rng.randint(1, len(pipeline.SUPERVISORY)))
+            scenarios += ['CONTRACT'] if rng.random() < 0.5 else []
+            shocks = rng.sample(self.shocks, rng.randint(0, len(self.shocks)))
             standardised = trial % 2 == 0
-            with self.subTest(trial=trial, scenarios=scenarios, standardised=standardised):
-                rows = pipeline.scenario_rows(run, scenarios, standardised)
+            with self.subTest(trial=trial, scenarios=scenarios, shocks=shocks, standardised=standardised):
+                rows = pipeline.scenario_rows(run, scenarios, standardised, shocks)
                 self.assertEqual(self.problems(run, before, export, rows), [])
-                # Negative controls: a row without its layer, and an overlay stored in the parameter set.
-                unlabelled = [dataclasses.replace(rows[0], layer=''), *rows[1:]]
-                self.assertNotEqual(self.problems(run, before, export, unlabelled), [])
+                self.assertEqual({r.layer for r in rows},
+                                 {self.internal, self.standardised} if standardised else {self.internal})
+                # Negative controls: a row without its layer, a row with the former spelling, CONTRACT and a
+                # user-defined shock in STANDARDISED, and an overlay stored in the parameter set.
+                for layer in ('', 'internal_model'):
+                    wrong = [dataclasses.replace(rows[0], layer=layer), *rows[1:]]
+                    self.assertNotEqual(self.problems(run, before, export, wrong), [], layer)
+                for scenario, shock in (('CONTRACT', ''), (self.shocks[0].name, self.shocks[0].record())):
+                    leaked = dataclasses.replace(rows[0], scenario=scenario, shock=shock, layer=self.standardised)
+                    self.assertNotEqual(self.problems(run, before, export, [*rows, leaked]), [], scenario)
                 group = rng.choice(sorted(run.parameter_sets))
                 fitted = run.parameter_sets[group]
                 gamma = float(pipeline.GAMMA[scenarios[0]])

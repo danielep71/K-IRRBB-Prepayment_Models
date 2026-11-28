@@ -1,15 +1,18 @@
 """Independent reference for the out-of-time pipeline of the model contracts.
 
-Written from MODEL_CONTRACTS.md (Common rules, Candidate models, Regulatory overlay, Parameter and
-scenario outputs, decisions M9 and M10), VALIDATION_PLAN.md (out-of-time validation, leakage,
-segmentation, V1 to V3) and DATA_CONTRACT.md (point-in-time availability), not from toolkit source.
-The model is PM0, the realised CPR of the estimation window per segment and currency; the PM1 fit is
-another workstream. The pipeline declares windows, estimates once on the estimation window, freezes
-an immutable parameter set, forecasts from each origin of the test window with the point-in-time
-view at that origin, applies the standardised-multiplier overlay after the fit and exports CSV with
-the parameter-set ID in every row. Scoring of (origin, horizon) pairs is a separate function on a
-table of pairs. Run ``python tests/reference/pipeline.py SPEC SETTINGS`` to print the fingerprints of
-one run, as REPEAT-01 does in two separate processes.
+Written from MODEL_CONTRACTS.md (Common rules, Candidate models, Scenarios, Regulatory overlay,
+Parameter and scenario outputs, decisions M9, M10, M15, M17 and M24), VALIDATION_PLAN.md (out-of-time
+validation, leakage, segmentation, V1 to V3 and V7) and DATA_CONTRACT.md (point-in-time availability),
+not from toolkit source. The model is PM0, the realised CPR of the estimation window per segment and
+currency; the PM1 fit is another workstream. The pipeline declares windows, estimates once on the
+estimation window, freezes an immutable parameter set, forecasts from each origin of the test window
+with the point-in-time view at that origin, applies the standardised-multiplier overlay after the fit
+and exports CSV with the parameter-set ID in every row. Every scenario and forecast row carries the
+layer INTERNAL or STANDARDISED; CONTRACT and user-defined shocks are produced only in INTERNAL (M24).
+Scoring of (origin, horizon) pairs is a separate function on a table of pairs; the bias is forecast
+minus realised and the cumulative prepaid error (forecast - realised) / realised, both positive when
+the model over-forecasts (V7). Run ``python tests/reference/pipeline.py SPEC SETTINGS`` to print the
+fingerprints of one run, as REPEAT-01 does in two separate processes.
 
 Reference choices where the contracts leave a detail open. No expected file depends on them: each
 fixture is built so that every reading gives the same result, or the check compares the reference
@@ -22,9 +25,15 @@ with itself (a property) rather than with a contract value.
    the latest known row of each loan outstanding in the extract at t, and the latest row in the view
    of each configured curve series of the currency. The fixtures have a rate row at every month end.
 4. The parameter-set ID is a digest of the set's content without its timestamp.
-5. Layer labels are spelt 'internal_model' and 'standardised_multiplier'; gamma is recorded on the
-   scenario rows, not in the parameter set; CONTRACT and user-defined shocks are not produced.
-6. Scores are plain means over the scored pairs; the bias is reported as a magnitude.
+5. Gamma is recorded on the scenario rows, not in the parameter set. A user-defined shock is named in
+   the run settings and recorded on its rows by its shape and size in basis points. "Produced only in
+   INTERNAL" is read for both shapes of request: a run that asks for the standardised layer gets
+   STANDARDISED rows for BASE and the six supervisory scenarios and none for CONTRACT or a user-defined
+   shock, which keep their INTERNAL rows; an explicit request for one of them in STANDARDISED
+   (scenario_layer_row) is refused with ValueError, never answered with a multiplied or relabelled row.
+6. Scores are plain means over the scored pairs. A ZERO_REALISED pair reports |F - R| in currency
+   units, as step 3 of the out-of-time validation states; with a realised amount of 0 and a forecast
+   amount >= 0 it equals F - R, so the sign convention of V7 holds there too.
 7. Window boundaries must be month ends with start <= end; anything else raises ValueError.
 """
 from __future__ import annotations
@@ -52,10 +61,12 @@ HORIZONS = 12    # V2: horizons 1 to 12 months
 MIN_COMPLETE_ORIGINS = 12    # V1
 MIN_MONTH_ENDS, MIN_LOAN_MONTHS, MIN_FULL = 36, 5_000, 100    # M9
 MODEL_ID, MODEL_VERSION = 'PM0', '1'
-INTERNAL, STANDARDISED = 'internal_model', 'standardised_multiplier'    # CPR layers (M15)
+INTERNAL, STANDARDISED = 'INTERNAL', 'STANDARDISED'    # CPR layers of every scenario and forecast output (M24)
 LAYERS = (INTERNAL, STANDARDISED)
 VALUE_LAYERS = ('estimate', 'assumption', 'overlay')
 SUPERVISORY = ('PAR_UP', 'PAR_DOWN', 'STEEPENER', 'FLATTENER', 'SHORT_UP', 'SHORT_DOWN')
+CONTRACT = 'CONTRACT'    # observed curve with no prepayment, SMM = 0 (M17); INTERNAL only (M24)
+SHOCK_SHAPES = ('parallel', 'ramp')    # user-defined shocks (Scenarios); INTERNAL only (M24)
 # REG-1 SRP31.119, Table 5: 0.8 for parallel up, steepener and short up; 1.2 for the others.
 GAMMA = {'PAR_UP': '0.8', 'STEEPENER': '0.8', 'SHORT_UP': '0.8',
          'PAR_DOWN': '1.2', 'FLATTENER': '1.2', 'SHORT_DOWN': '1.2'}
@@ -473,6 +484,23 @@ def run_pipeline(book: Book, settings: Settings, origins: Iterable[date] | None 
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
+class UserShock:
+    """A user-defined parallel or ramp shock of the run settings, recorded with its results."""
+    name: str
+    shape: str
+    size_bp: int
+
+    def __post_init__(self) -> None:
+        if self.name in ('BASE', CONTRACT, *SUPERVISORY) or not self.name or ',' in self.name:
+            raise ValueError(f'not a name for a user-defined shock: {self.name!r}')
+        if self.shape not in SHOCK_SHAPES:
+            raise ValueError(f'unknown shock shape {self.shape!r}')
+
+    def record(self) -> str:
+        return f'{self.shape} {self.size_bp:+d}bp'
+
+
+@dataclass(frozen=True)
 class ScenarioRow:
     parameter_set_id: str
     segment: str
@@ -482,25 +510,50 @@ class ScenarioRow:
     gamma: str
     cpr: float
     smm: float
+    shock: str = ''    # the definition of a user-defined shock; empty for the named scenarios
 
 
-def scenario_rows(run: Run, scenarios: Sequence[str], standardised: bool) -> list[ScenarioRow]:
-    """CPR per scenario and layer. PM0 has no incentive, so its internal-model CPR is the same in every
-    scenario. The standardised-multiplier layer gives min(1, gamma x CPR_BASE) for the six supervisory
-    scenarios, and CPR_BASE for BASE (M15). The overlay reads the parameter set and writes only rows."""
+def scenario_layer_row(parameters: ParameterSet, scenario: str | UserShock, layer: str) -> ScenarioRow:
+    """The CPR of one scenario in one layer. PM0 has no incentive, so its INTERNAL CPR is CPR_BASE in BASE,
+    in every supervisory scenario and in every user-defined shock; CONTRACT has no prepayment. The
+    STANDARDISED layer gives min(1, gamma x CPR_BASE) for the six supervisory scenarios and CPR_BASE for
+    BASE (M15). CONTRACT and user-defined shocks exist only in INTERNAL (M24): asking for them in
+    STANDARDISED is refused. The overlay reads the parameter set and writes only rows."""
+    if layer not in LAYERS:
+        raise ValueError(f'unknown layer {layer!r}')
+    name = scenario.name if isinstance(scenario, UserShock) else scenario
+    shock = scenario.record() if isinstance(scenario, UserShock) else ''
+    if not isinstance(scenario, UserShock) and scenario not in ('BASE', CONTRACT, *SUPERVISORY):
+        raise ValueError(f'unknown scenario {scenario}')
+    if layer == STANDARDISED and (isinstance(scenario, UserShock) or scenario == CONTRACT):
+        raise ValueError(f'{name} is produced only in {INTERNAL} (M24)')
+    base = parameters.value('cpr')
+    gamma = GAMMA.get(name, '') if layer == STANDARDISED else ''
+    if name == CONTRACT:
+        cpr = 0.0
+    elif gamma:
+        cpr = min(1.0, float(gamma) * base)
+    else:
+        cpr = base
+    return ScenarioRow(parameters.id, parameters.segment, parameters.currency, name, layer, gamma, cpr,
+                       rates.smm_from_cpr(cpr), shock)
+
+
+def scenario_rows(run: Run, scenarios: Sequence[str], standardised: bool,
+                  user_shocks: Sequence[UserShock] = ()) -> list[ScenarioRow]:
+    """CPR per scenario and layer: BASE, then the requested scenarios (supervisory or CONTRACT), then the
+    user-defined shocks, each in INTERNAL and, when the standardised layer is requested, in STANDARDISED
+    for BASE and the supervisory scenarios only."""
+    names = [s.name for s in user_shocks]
+    if len(set(names)) != len(names):
+        raise ValueError(f'user-defined shocks share a name: {names}')
+    requested: list[str | UserShock] = ['BASE', *scenarios, *user_shocks]
     rows = []
-    for group, parameters in sorted(run.parameter_sets.items()):
-        base = parameters.value('cpr')
-        for scenario in ('BASE', *scenarios):
-            if scenario != 'BASE' and scenario not in SUPERVISORY:
-                raise ValueError(f'unknown scenario {scenario}')
-            rows.append(ScenarioRow(parameters.id, group[0], group[1], scenario, INTERNAL, '', base,
-                                    rates.smm_from_cpr(base)))
-            if standardised:
-                gamma = GAMMA.get(scenario, '')
-                cpr = min(1.0, float(gamma) * base) if gamma else base
-                rows.append(ScenarioRow(parameters.id, group[0], group[1], scenario, STANDARDISED, gamma, cpr,
-                                        rates.smm_from_cpr(cpr)))
+    for _, parameters in sorted(run.parameter_sets.items()):
+        for scenario in requested:
+            rows.append(scenario_layer_row(parameters, scenario, INTERNAL))
+            if standardised and (scenario == 'BASE' or scenario in SUPERVISORY):
+                rows.append(scenario_layer_row(parameters, scenario, STANDARDISED))
     return rows
 
 
@@ -548,9 +601,10 @@ def export_forecasts(run: Run) -> bytes:
 
 
 def export_scenarios(rows: Iterable[ScenarioRow]) -> bytes:
-    return csv_bytes(('parameter_set_id', 'segment', 'currency', 'scenario', 'layer', 'gamma', 'cpr', 'smm'),
-                     [(r.parameter_set_id, r.segment, r.currency, r.scenario, r.layer, r.gamma, r.cpr, r.smm)
-                      for r in rows])
+    return csv_bytes(('parameter_set_id', 'segment', 'currency', 'scenario', 'shock', 'layer', 'gamma', 'cpr',
+                      'smm'),
+                     [(r.parameter_set_id, r.segment, r.currency, r.scenario, r.shock, r.layer, r.gamma, r.cpr,
+                       r.smm) for r in rows])
 
 
 # ---------------------------------------------------------------------------
@@ -577,8 +631,9 @@ class HorizonScore:
     incomplete: int = 0
     zero_realised: int = 0
     mae: Fraction | None = None
-    abs_bias: Fraction | None = None
-    # Cumulative prepaid error per origin: ('relative', |F - R| / R) or ('zero_realised', |F - R|).
+    bias: Fraction | None = None    # mean of F - R, positive when the model over-forecasts (V7)
+    # Cumulative prepaid error per origin: ('relative', (F - R) / R), signed as V7 states, or
+    # ('zero_realised', |F - R|) in currency units when R = 0.
     cumulative: dict[str, tuple[str, Fraction]] | None = None
 
 
@@ -596,8 +651,8 @@ def score(pairs: Iterable[Pair], origins: Sequence[date], data_end: date,
           horizons: int = HORIZONS) -> dict[int, HorizonScore]:
     """Scores per horizon over the origins. Every (origin, horizon) pair is classified; INCOMPLETE pairs
     are counted and never scored. The SMM scores are plain means over the scored pairs: the weighting
-    of 'balance-weighted' is open, so the registered case has equal exposure in every pair. The bias is
-    reported as a magnitude because the contract does not fix its sign."""
+    of 'balance-weighted' is open, so the registered case has equal exposure in every pair. The bias and
+    the relative cumulative error are forecast minus realised, positive for an over-forecast (V7)."""
     table = {(p.origin, p.horizon): p for p in pairs}
     result: dict[int, HorizonScore] = {}
     for horizon in range(1, horizons + 1):
@@ -612,15 +667,15 @@ def score(pairs: Iterable[Pair], origins: Sequence[date], data_end: date,
             assert pair is not None and score_h.cumulative is not None
             score_h.scored += 1
             errors.append(pair.forecast_smm - pair.realised_smm)
-            gap = abs(pair.forecast_prepaid - pair.realised_prepaid)
+            gap = pair.forecast_prepaid - pair.realised_prepaid
             if kind == ZERO_REALISED:
                 score_h.zero_realised += 1
-                score_h.cumulative[origin.isoformat()] = ('zero_realised', gap)
+                score_h.cumulative[origin.isoformat()] = ('zero_realised', abs(gap))
             else:
                 score_h.cumulative[origin.isoformat()] = ('relative', gap / pair.realised_prepaid)
         if errors:
             score_h.mae = sum((abs(e) for e in errors), Fraction(0)) / len(errors)
-            score_h.abs_bias = abs(sum(errors, Fraction(0)) / len(errors))
+            score_h.bias = sum(errors, Fraction(0)) / len(errors)
         result[horizon] = score_h
     return result
 
