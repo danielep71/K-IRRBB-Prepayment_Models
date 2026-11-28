@@ -2,7 +2,7 @@
   "case": "INC-CALC-01",
   "provenance": {
     "tool": "hand computation; tests/reference/derive_inc_scn.py (Python 3.13 standard library: csv, fractions, decimal)",
-    "steps": "I = client_rate(t-1) - (R(t-L, T) + m) - penalty, with L = 1 (M4), so the curve is read at the month end before t: 2024-02-29 for t = 2024-03-31 and 2024-04-30 for t = 2024-05-31. At both dates every configured EUR series (EUR_SWAP_12M, _60M, _120M) is 0, so R = 0 for every T and under any compounding convention; at 2024-01-31, 2024-03-31 and 2024-05-31 they are not 0, nor are the unconfigured EUR_OIS_24M and the USD series at any date, so a wrong lag, a wrong series or a wrong currency changes I. T is supplied in years (term_years). Margins m: MTG_FIX 0.005, MTG_RST 0.0075, CON_FIX 0.012. Penalty: PCT value / max(T, 1); MONTHS_INTEREST value x client_rate / 12 / max(T, 1); NONE 0. A1: 0.04 - 0.005 = 0.035. A2: 0.02 / 4 = 0.005, I = 0.03. A3 (T = 0.5) and A4 (T = 1): 0.02 / 1 = 0.02, I = 0.015. B1: 3 x 0.036 / 12 / 2.5 = 0.0036, I = 0.036 - 0.0075 - 0.0036 = 0.0249. B2 (T = 0.25): 6 x 0.06 / 12 / 1 = 0.03, I = 0.06 - 0.012 - 0.03 = 0.018. B3: -0.002 - 0.005 = -0.007. B4: 0.015 / 1.5 = 0.01, I = 0.055 - 0.012 - 0.01 = 0.033. B5 (T = 0.75): 2 x 0.03 / 12 / 1 = 0.005, I = 0.03 - 0.0075 - 0.005 = 0.0175. The script recomputes every value exactly in rationals and checks that the configured curve is 0 at each rate date. Term ends, by hand at t-1 = 2024-02-29: F1 FIXED ends at maturity_date; R1 RESET in its fixed period ends at fixed_until; R2 RESET past fixed_until has no incentive; R3 RESET whose fixed_until falls inside month t is still in its fixed period at t-1; V1 FLOAT has no incentive. The year fraction from these dates to T is not stated by the contract and is not tested.",
+    "steps": "I = client_rate(t-1) - (R(t-L, T) + m) - penalty, with L = 1 (M4), so the curve is read at the month end before t. R is the configured series of the loan's currency at t - L, at tenor_months / 12 years, interpolated linearly in rate and held flat outside the series, and enters I as quoted, with no compounding conversion (M19, amending M3). T is supplied in years (term_years). Margins m: MTG_FIX 0.005, MTG_RST 0.0075, CON_FIX 0.012. Penalty: PCT value / max(T, 1); MONTHS_INTEREST value x client_rate / 12 / max(T, 1); NONE 0. Zero curve: at 2024-02-29 and 2024-04-30 every configured EUR series (EUR_SWAP_12M, _60M, _120M) is 0, so R = 0. A1: 0.04 - 0.005 = 0.035. A2: 0.02 / 4 = 0.005, I = 0.03. A3 (T = 0.5) and A4 (T = 1): 0.02 / 1 = 0.02, I = 0.015. B1: 3 x 0.036 / 12 / 2.5 = 0.0036, I = 0.036 - 0.0075 - 0.0036 = 0.0249. B2 (T = 0.25): 6 x 0.06 / 12 / 1 = 0.03, I = 0.06 - 0.012 - 0.03 = 0.018. B3: -0.002 - 0.005 = -0.007. B4: 0.015 / 1.5 = 0.01, I = 0.055 - 0.012 - 0.01 = 0.033. B5 (T = 0.75): 2 x 0.03 / 12 / 1 = 0.005, I = 0.03 - 0.0075 - 0.005 = 0.0175. Positive curve at 2024-06-30, EUR 1y 0.025, 5y 0.0175, 10y 0.02: C1 (T = 0.5, flat below) R = 0.025, I = 0.045 - 0.03 = 0.015. C2 (3y) R = 0.025 - 0.0075 x 24/48 = 0.02125, penalty 0.02 / 3 = 1/150, I = 0.04 - 0.02625 - 1/150 = 17/2400. C3 (7y) R = 0.0175 + 0.0025 x 24/60 = 0.0185, penalty 3 x 0.03 / 12 / 7 = 3/2800, I = 0.03 - 0.026 - 3/2800 = 41/14000. C4 (12.5y, flat above) R = 0.02, I = 0.06 - 0.032 = 0.028. C5 (5y node) R = 0.0175, penalty 0.01 / 5 = 0.002, I = 0.035 - 0.0225 - 0.002 = 0.0105. Negative curve at 2024-07-31, EUR 1y -0.004, 5y -0.001, 10y 0.003: D1 (T = 0.25, flat below) R = -0.004, penalty 0.01 / 1, I = 0.01 - 0.001 - 0.01 = -0.001. D2 (2y) R = -0.004 + 0.003 x 12/48 = -0.00325, I = 0.015 - 0.00175 = 0.01325. D3 (8.5y, crossing zero) R = -0.001 + 0.004 x 42/60 = 0.0018, penalty 2 x 0.024 / 12 / 8.5 = 1/2125, I = 0.024 - 0.0093 - 1/2125 = 2419/170000. D4 (20y, flat above) R = 0.003, penalty 0.03 / 20 = 0.0015, I = 0.05 - 0.015 - 0.0015 = 0.0335. USD at 2024-07-31, 3y 0.044, 7y 0.0395: D5 (4.5y) R = 0.044 - 0.0045 x 18/48 = 0.0423125, I = 0.05 - 0.0473125 = 0.0026875. D6 (T = 1, flat below) R = 0.044, penalty 6 x 0.06 / 12 / 1 = 0.03, I = 0.06 - 0.056 - 0.03 = -0.026. Every R of C and D is nonzero, so any compounding conversion of R moves I. At the month ends one before and one after each rate date the configured curve differs at every T used, and the unconfigured EUR_OIS_24M and the series of the other currency are off the configured curve at every date, so a wrong lag, a wrong series or a wrong currency changes I. The script recomputes every value exactly in rationals. Term ends, by hand at t-1 = 2024-02-29: F1 FIXED ends at maturity_date; R1 RESET in its fixed period ends at fixed_until; R2 RESET past fixed_until has no incentive; R3 RESET whose fixed_until falls inside month t is still in its fixed period at t-1; V1 FLOAT has no incentive. The year fraction from these dates to T is not stated by the contract and is not tested.",
     "date": "2026-11-28",
     "producer": "Daniele Penza"
   },
@@ -20,7 +20,8 @@
       "MTG_FIX": "0.005",
       "MTG_RST": "0.0075",
       "CON_FIX": "0.012"
-    }
+    },
+    "compounding": "M19: R as quoted on its configured series, linear in rate, flat outside; no conversion"
   },
   "incentives": {
     "A1|2024-03-31": {
@@ -85,6 +86,83 @@
       "margin": "0.0075",
       "penalty": "0.005",
       "incentive": "0.0175"
+    },
+    "C1|2024-07-31": {
+      "rate_date": "2024-06-30",
+      "refinancing_rate": "0.025",
+      "margin": "0.005",
+      "penalty": "0",
+      "incentive": "0.015"
+    },
+    "C2|2024-07-31": {
+      "rate_date": "2024-06-30",
+      "refinancing_rate": "0.02125",
+      "margin": "0.005",
+      "penalty": "1/150",
+      "incentive": "17/2400"
+    },
+    "C3|2024-07-31": {
+      "rate_date": "2024-06-30",
+      "refinancing_rate": "0.0185",
+      "margin": "0.0075",
+      "penalty": "3/2800",
+      "incentive": "41/14000"
+    },
+    "C4|2024-07-31": {
+      "rate_date": "2024-06-30",
+      "refinancing_rate": "0.02",
+      "margin": "0.012",
+      "penalty": "0",
+      "incentive": "0.028"
+    },
+    "C5|2024-07-31": {
+      "rate_date": "2024-06-30",
+      "refinancing_rate": "0.0175",
+      "margin": "0.005",
+      "penalty": "0.002",
+      "incentive": "0.0105"
+    },
+    "D1|2024-08-31": {
+      "rate_date": "2024-07-31",
+      "refinancing_rate": "-0.004",
+      "margin": "0.005",
+      "penalty": "0.01",
+      "incentive": "-0.001"
+    },
+    "D2|2024-08-31": {
+      "rate_date": "2024-07-31",
+      "refinancing_rate": "-0.00325",
+      "margin": "0.005",
+      "penalty": "0",
+      "incentive": "0.01325"
+    },
+    "D3|2024-08-31": {
+      "rate_date": "2024-07-31",
+      "refinancing_rate": "0.0018",
+      "margin": "0.0075",
+      "penalty": "1/2125",
+      "incentive": "2419/170000"
+    },
+    "D4|2024-08-31": {
+      "rate_date": "2024-07-31",
+      "refinancing_rate": "0.003",
+      "margin": "0.012",
+      "penalty": "0.0015",
+      "incentive": "0.0335"
+    },
+    "D5|2024-08-31": {
+      "rate_date": "2024-07-31",
+      "refinancing_rate": "0.0423125",
+      "margin": "0.005",
+      "penalty": "0",
+      "incentive": "0.0026875"
+    },
+    "D6|2024-08-31": {
+      "rate_date": "2024-07-31",
+      "refinancing_rate": "0.044",
+      "margin": "0.012",
+      "penalty": "0.03",
+      "incentive": "-0.026"
     }
   },
   "term_ends": {
