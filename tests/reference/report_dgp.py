@@ -20,7 +20,8 @@ import models
 
 FIXTURE = derive_models.FIXTURES / 'PM1-DGP-01' / 'cells.csv'
 NAMES = ('c_min', 'c_max', 'k', 'x0')
-SETTINGS = models.Settings(models.Curve(0.05, 0.5, 100.0, 0.0), (0.5, 0.5, 0.5, 0.0025), 1e-6, 1e-10, 5000, 3)
+SETTINGS = models.Settings(models.Curve(0.05, 0.5, 100.0, 0.0), (0.5, 0.5, 0.5, 0.0025), 1e-6, 1e-10, 5000, 3,
+                           1e-6, 1e4)
 
 
 def assumptions() -> models.Assumptions:

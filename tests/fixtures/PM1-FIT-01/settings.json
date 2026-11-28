@@ -11,7 +11,9 @@
     "ftol": "1e-9",
     "xtol": "1e-10",
     "max_iterations": 5000,
-    "restarts": 3
+    "restarts": 3,
+    "eps": "1e-6",
+    "k_max": "1e4"
   },
   "starts": [
     {"c_min": "0.05", "c_max": "0.5", "k": "100", "x0": "0"},

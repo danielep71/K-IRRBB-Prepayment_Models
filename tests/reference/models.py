@@ -6,14 +6,14 @@ S-curve with ramp, seasonality, burnout and clamp; its four curve parameters are
 weighted least squares on monthly bucket SMM, the predicted bucket value being the
 exposure-weighted mean of loan-level model SMM (decision M11), with Nelder-Mead in the
 constraint-enforcing parametrisation. Ramp, seasonality and burnout enter the fit as fixed
-behavioural assumptions (decision M7). Arithmetic is binary floating point; the expected
-values come from derive_models.py, which shares no code with this module.
+behavioural assumptions (decision M7). A converged fit whose optimum has a parameter at a
+numerical boundary (decision M20) is not estimated. Arithmetic is binary floating point; the
+expected values come from derive_models.py, which shares no code with this module.
 
 Drivers (incentive, age, burnout pool factor) are inputs here: their derivation from the data
 is covered by the INC-* cases and is not reproduced. Where the contract leaves a point open
 this module refuses the input rather than guess: a pool without loan-months in some month of
-the window has no PM0, and a "parameter at a numerical boundary" is not tested, because the
-contract does not define it.
+the window has no PM0.
 """
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ DRIVER_FIELDS = ('incentive', 'age', 'pool_factor')
 
 NON_CONVERGENCE = 'non-convergence'
 NON_FINITE = 'non-finite objective'
+AT_BOUNDARY = 'a parameter at a numerical boundary'
 BELOW_MINIMUM = 'below the minimum sample'
 
 
@@ -252,14 +253,30 @@ def p_from_curve(curve: Curve) -> list[float]:
 
 @dataclass(frozen=True)
 class Settings:
-    """Recorded optimiser settings: start values, initial step per parameter in p, tolerances,
-    iteration limit per search and number of restarts."""
+    """Recorded fit settings: start values, initial step per parameter in p, tolerances, iteration
+    limit per search, number of restarts, and the eps and K_max of decision M20."""
     start: Curve
     steps: tuple[float, ...]
     ftol: float
     xtol: float
     max_iterations: int
     restarts: int
+    eps: float
+    k_max: float
+
+    def __post_init__(self) -> None:
+        if not 0.0 < self.eps < self.k_max < math.inf:
+            raise ValueError(f'M20 needs 0 < eps < K_max < inf: {self.eps}, {self.k_max}')
+
+
+BOUNDARY_CONDITIONS = ('c_min <= eps', 'c_max >= 1 - eps', 'c_max - c_min <= eps', 'k <= eps', 'k >= K_max')
+
+
+def boundary_conditions(curve: Curve, eps: float, k_max: float) -> list[str]:
+    """Decision M20: the conditions of BOUNDARY_CONDITIONS that hold at curve, in that order."""
+    holds = (curve.c_min <= eps, curve.c_max >= 1.0 - eps, curve.c_max - curve.c_min <= eps, curve.k <= eps,
+             curve.k >= k_max)
+    return [name for name, hit in zip(BOUNDARY_CONDITIONS, holds, strict=True) if hit]
 
 
 @dataclass(frozen=True)
@@ -341,8 +358,9 @@ def fit(rows: Sequence[FitRow], assume: Assumptions, settings: Settings,
 
     Restarts stop early once a restart improves the objective by no more than ftol. A search
     that hits its iteration limit is non-convergence and a non-finite value is a non-finite
-    objective; either gives "not estimated" with no parameters. target replaces the objective
-    of p, for injecting failures.
+    objective. Only once every search has converged is the optimum checked against decision
+    M20: a parameter at a numerical boundary. Each failure gives "not estimated" with no
+    parameters and no objective. target replaces the objective of p, for injecting failures.
     """
     fitted = groups(rows)
 
@@ -366,7 +384,10 @@ def fit(rows: Sequence[FitRow], assume: Assumptions, settings: Settings,
             break
         x = best.x
     assert best is not None
-    return Fit(True, None, curve_from_p(best.x), best.f, iterations)
+    optimum = curve_from_p(best.x)
+    if boundary_conditions(optimum, settings.eps, settings.k_max):
+        return Fit(False, AT_BOUNDARY, None, None, iterations)
+    return Fit(True, None, optimum, best.f, iterations)
 
 
 # ---------------------------------------------------------------------------------------------------------

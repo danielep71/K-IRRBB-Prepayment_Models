@@ -7,6 +7,7 @@ import json
 import math
 import sys
 import unittest
+from collections.abc import Callable
 from decimal import Decimal
 from fractions import Fraction
 from functools import lru_cache
@@ -53,7 +54,8 @@ def assumptions(spec: dict[str, Any]) -> models.Assumptions:
 
 def settings(start: dict[str, str], spec: dict[str, Any]) -> models.Settings:
     return models.Settings(curve(start), tuple(float(s) for s in spec['steps']), float(spec['ftol']),
-                           float(spec['xtol']), spec['max_iterations'], spec['restarts'])
+                           float(spec['xtol']), spec['max_iterations'], spec['restarts'], float(spec['eps']),
+                           float(spec['k_max']))
 
 
 def fit_case() -> tuple[list[rates.LoanMonth], list[models.FitRow], dict[str, Any]]:
@@ -188,26 +190,97 @@ class PM1FitCases(Checks):
         self.assertEqual(fixture['assumptions'], derive_models.FIT_ASSUMPTIONS)
 
 
+def fail_fixture() -> dict[str, Any]:
+    data: dict[str, Any] = json.loads((FIXTURES / 'PM1-FAIL-01' / 'settings.json').read_text(encoding='utf-8'))
+    return data
+
+
+def fail_target(variant: dict[str, Any]) -> Callable[[list[float]], float] | None:
+    """The objective of p replaced for a failure injection, or None for the objective of the data.
+
+    injected_objective: NaN or +inf at every point. injected_optimum: the squared distance in p from that
+    curve, so the search converges to a constructed optimum (decision M20 checked at constructed values).
+    """
+    if 'injected_objective' in variant:
+        value = {'nan': math.nan, 'inf': math.inf}[variant['injected_objective']]
+        return lambda p: value
+    if 'injected_optimum' in variant:
+        centre = models.p_from_curve(curve(variant['injected_optimum']))
+        return lambda p: math.fsum((x - c) ** 2 for x, c in zip(p, centre, strict=True))
+    return None
+
+
+def fail_fit(name: str) -> models.Fit:
+    fixture = fail_fixture()
+    variant = {**fixture['defaults'], **fixture['variants'][name]}
+    _, rows = models.read_fit_rows(FIXTURES / variant['data'])
+    assume = json.loads((FIXTURES / variant['assumptions']).read_text(encoding='utf-8'))['assumptions']
+    return models.fit(rows, assumptions(assume), settings(variant['start'], variant), fail_target(variant))
+
+
 class PM1FailCases(Checks):
     def test_pm1_fail_01(self) -> None:
         spec = expected('PM1-FAIL-01')
-        fixture = json.loads((FIXTURES / 'PM1-FAIL-01' / 'settings.json').read_text(encoding='utf-8'))
-        _, rows = models.read_fit_rows(FIXTURES / fixture['data'])
-        assume = json.loads((FIXTURES / fixture['assumptions']).read_text(encoding='utf-8'))['assumptions']
-        injected = {'nan': math.nan, 'inf': math.inf}
+        self.assertEqual(sorted(spec['variants']), sorted(fail_fixture()['variants']))
         for name, want in spec['variants'].items():
-            variant = fixture['variants'][name]
             with self.subTest(variant=name):
-                value = injected.get(variant.get('injected_objective', ''))
-                target = None if value is None else (lambda p, v=value: v)
-                result = models.fit(rows, assumptions(assume), settings(variant['start'], variant), target)
-                self.assertEqual(result.estimated, want['estimated'])
-                if not want['estimated']:
+                result = fail_fit(name)
+                self.assertEqual(result.estimated, want['estimated'], result.reason)
+                if want['estimated']:
+                    self.assertIsNone(result.reason)
+                    self.assertIsNotNone(result.curve)
+                else:
                     self.assertEqual(result.reason, want['reason'])
+                    self.assertIsNone(want['parameters'])
                     self.assertIsNone(result.curve)
                     self.assertIsNone(result.objective)
-                    self.assertEqual(want['parameters'], None)
 
+    def test_boundary_conditions_at_their_thresholds(self) -> None:
+        """Decision M20 checked directly at constructed values, not through a fit: each condition holds at
+        its threshold exactly (<= eps, >= 1 - eps, >= K_max) and not one representable number inside it,
+        and no other condition holds at either value."""
+        defaults = fail_fixture()['defaults']
+        eps, k_max = float(defaults['eps']), float(defaults['k_max'])
+        gap_low = 1.25e-6    # (gap_low + eps) - gap_low is eps exactly in binary floating point
+        self.assertEqual((gap_low + eps) - gap_low, eps)
+        cases = {
+            'c_min <= eps': ((eps, 0.32, 300.0, 0.003), (math.nextafter(eps, 1.0), 0.32, 300.0, 0.003)),
+            'c_max >= 1 - eps': ((0.015, 1.0 - eps, 300.0, 0.003),
+                                 (0.015, math.nextafter(1.0 - eps, 0.0), 300.0, 0.003)),
+            'c_max - c_min <= eps': ((gap_low, gap_low + eps, 300.0, 0.003),
+                                     (gap_low, math.nextafter(gap_low + eps, 1.0), 300.0, 0.003)),
+            'k <= eps': ((0.015, 0.32, eps, 0.003), (0.015, 0.32, math.nextafter(eps, 1.0), 0.003)),
+            'k >= K_max': ((0.015, 0.32, k_max, 0.003), (0.015, 0.32, math.nextafter(k_max, 0.0), 0.003)),
+        }
+        self.assertEqual(tuple(cases), models.BOUNDARY_CONDITIONS)
+        for name, (at, inside) in cases.items():
+            with self.subTest(condition=name):
+                self.assertEqual(models.boundary_conditions(models.Curve(*at), eps, k_max), [name])
+                self.assertEqual(models.boundary_conditions(models.Curve(*inside), eps, k_max), [])
+
+    def test_fitted_optima_are_inside_the_thresholds(self) -> None:
+        """The recorded eps and K_max leave the PM1-FIT-01 optimum and design parameters estimated."""
+        spec = expected('PM1-FIT-01')
+        _, _, fixture = fit_case()
+        eps, k_max = float(fixture['optimiser']['eps']), float(fixture['optimiser']['k_max'])
+        for values in (spec['parameters'], spec['check']['design_parameters']):
+            self.assertEqual(models.boundary_conditions(curve(values), eps, k_max), [])
+
+    def test_m20_settings_are_recorded_and_valid(self) -> None:
+        good = settings({'c_min': '0.05', 'c_max': '0.5', 'k': '100', 'x0': '0'}, fail_fixture()['defaults'])
+        self.assertEqual((good.eps, good.k_max), (1e-6, 1e4))
+        for eps, k_max in ((0.0, 1e4), (1e-6, 1e-6), (1e-6, math.inf), (math.nan, 1e4)):
+            with self.subTest(eps=eps, k_max=k_max), self.assertRaises(ValueError):
+                models.Settings(good.start, good.steps, good.ftol, good.xtol, good.max_iterations, good.restarts,
+                                eps, k_max)
+
+    def test_fixture_samples_equal_their_construction(self) -> None:
+        folder = FIXTURES / 'PM1-FAIL-01'
+        self.assertEqual(sorted(p.stem for p in folder.glob('*.csv')), sorted(derive_models.FAIL_SMM))
+        for name in derive_models.FAIL_SMM:
+            self.assertEqual((folder / f'{name}.csv').read_text(encoding='utf-8'), derive_models.fail_sample(name))
+        assume = json.loads((folder / 'assumptions.json').read_text(encoding='utf-8'))['assumptions']
+        self.assertEqual(assume, derive_models.FAIL_ASSUMPTIONS)
 
     def test_a_non_finite_value_at_the_start_stops_the_fit(self) -> None:
         """Reference choice: any non-finite value met by the search fails the fit. The contract does not say
