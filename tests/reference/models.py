@@ -271,13 +271,22 @@ class Settings:
             raise ValueError(f'M20 needs 0 < eps < K_max < inf: {self.eps}, {self.k_max}')
 
 
-BOUNDARY_CONDITIONS = ('c_min <= eps', 'c_max >= 1 - eps', 'c_max - c_min <= eps', 'k <= eps', 'k >= K_max')
+BOUNDARY_CONDITIONS = ('c_min <= eps', 'c_max >= 1 - eps', 'c_max - c_min <= eps', 'k <= eps', 'k >= K_max',
+                       'x0 outside [min I, max I]')
 
 
-def boundary_conditions(curve: Curve, eps: float, k_max: float) -> list[str]:
-    """Decision M20: the conditions of BOUNDARY_CONDITIONS that hold at curve, in that order."""
+def boundary_conditions(curve: Curve, eps: float, k_max: float, incentives: tuple[float, float]) -> list[str]:
+    """Decision M20: the conditions of BOUNDARY_CONDITIONS that hold at curve, in that order.
+
+    incentives is (min I, max I) over the loan-months of the estimation sample; a midpoint x0 below
+    the lowest or above the highest incentive is at a boundary (amended by #229), an x0 equal to
+    either is inside.
+    """
+    low, high = incentives
+    if not low <= high:
+        raise ValueError(f'incentive range is empty: {incentives}')
     holds = (curve.c_min <= eps, curve.c_max >= 1.0 - eps, curve.c_max - curve.c_min <= eps, curve.k <= eps,
-             curve.k >= k_max)
+             curve.k >= k_max, curve.x0 < low or curve.x0 > high)
     return [name for name, hit in zip(BOUNDARY_CONDITIONS, holds, strict=True) if hit]
 
 
@@ -399,7 +408,8 @@ def fit(rows: Sequence[FitRow], assume: Assumptions, settings: Settings,
             best = local
     assert best is not None
     optimum = curve_from_p(best.x)
-    if boundary_conditions(optimum, settings.eps, settings.k_max):
+    span = (min(row.incentive for row in rows), max(row.incentive for row in rows))
+    if boundary_conditions(optimum, settings.eps, settings.k_max, span):
         return Fit(False, AT_BOUNDARY, None, None, iterations)
     return Fit(True, None, optimum, best.f, iterations)
 

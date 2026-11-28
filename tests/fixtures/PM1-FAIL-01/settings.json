@@ -60,6 +60,12 @@
       "assumptions": "PM1-FAIL-01/assumptions.json",
       "start": {"c_min": "0.05", "c_max": "0.5", "k": "3000", "x0": "-0.05"},
       "more_starts": [{"c_min": "0.05", "c_max": "0.5", "k": "100", "x0": "0"}]
-    }
+    },
+    "flat_default_start": {"data": "PM1-FAIL-01/flat.csv", "assumptions": "PM1-FAIL-01/assumptions.json"},
+    "near_one_default_start": {"data": "PM1-FAIL-01/near_one.csv", "assumptions": "PM1-FAIL-01/assumptions.json"},
+    "optimum_x0_below_lowest": {"injected_optimum": {"c_min": "0.015", "c_max": "0.32", "k": "300", "x0": "-0.009885"}},
+    "optimum_x0_inside_lowest": {"injected_optimum": {"c_min": "0.015", "c_max": "0.32", "k": "300", "x0": "-0.009865"}},
+    "optimum_x0_above_highest": {"injected_optimum": {"c_min": "0.015", "c_max": "0.32", "k": "300", "x0": "0.00871"}},
+    "optimum_x0_inside_highest": {"injected_optimum": {"c_min": "0.015", "c_max": "0.32", "k": "300", "x0": "0.00869"}}
   }
 }
