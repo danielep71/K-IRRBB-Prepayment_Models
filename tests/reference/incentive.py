@@ -6,17 +6,14 @@ Written from the contract, not from toolkit source. For a fixed-rate loan-month 
 
 with the lag L = 1 month of decision M4, the margin m of the loan's segment (M5), and R(s, T)
 the market rate for term T at month end s, interpolated linearly in rate between the configured
-refinancing series of the loan's currency and held flat outside them. Rates use binary floating
-point. Inputs are risk-set loan-months with the remaining fixed term T already in years.
+refinancing series of the loan's currency and held flat outside them. R enters the incentive as
+quoted on its configured series, with no compounding conversion before or after the
+interpolation (decision M19, amending M3). Rates use binary floating point. Inputs are risk-set
+loan-months with the remaining fixed term T already in years.
 
-Two points are left open by the contract and are deliberately not pinned here:
-
-- the year fraction that turns maturity_date or fixed_until into T; term_end() returns the end
-  date the contract names, and the cases take T as an input;
-- the compounding of R (decision M3 names a par swap rate, the incentive section says the
-  prototype uses a zero rate, and neither states a conversion). R enters the formula as the
-  interpolated series value; the cases pin I only where R = 0, where every convention agrees,
-  and INC-LAG-01 is a property that holds for any function of R.
+One point is left open by the contract and is deliberately not pinned here: the year fraction
+that turns maturity_date or fixed_until into T. term_end() returns the end date the contract
+names, and the cases take T as an input.
 """
 from __future__ import annotations
 
@@ -131,7 +128,7 @@ def interpolate(points: list[tuple[float, float]], term_years: float) -> float:
 
 def market_rate(rates: Iterable[MarketRate], series: Iterable[str], currency: str, s: date,
                 term_years: float) -> float:
-    """R(s, T)."""
+    """R(s, T), as quoted on the configured series (M19)."""
     if term_years < 0:
         raise ValueError(f'negative term {term_years}')
     return interpolate(curve(rates, series, currency, s), term_years)
