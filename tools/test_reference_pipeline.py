@@ -425,6 +425,21 @@ class FreezeCases(unittest.TestCase):
             self.assertEqual(dict(parameters.diagnostics), {n: str(want[n]) for n in
                                                             ('month_ends', 'loan_months', 'full_events')})
 
+    def test_a_group_without_loan_months_is_reported_not_estimated(self) -> None:
+        """A segment and currency in the estimation view with no risk-set loan-month in the window is
+        below the minimum sample: it is reported as not estimated, never left out."""
+        windows = self.settings.windows
+        book = copy_book(self.book)
+        template = next(r for r in book[LOANS] if r['segment'] == 'CON_FIX' and r['currency'] == 'EUR')
+        add_loan(book, {**template, 'segment': 'SME_FIX'}, 'SFE-NEW', windows.estimation_end, 6,
+                 windows.data_end)
+        estimated, not_estimated = pipeline.estimate(book, self.settings, windows.estimation_start,
+                                                     windows.estimation_end)
+        self.assertNotIn(('SME_FIX', 'EUR'), estimated)
+        self.assertIn(('SME_FIX', 'EUR'), not_estimated)
+        self.assertIn('0 loan-months', not_estimated[('SME_FIX', 'EUR')])
+        self.assertEqual(sorted(estimated), sorted(group_of_key(k) for k in self.spec['parameters']))
+
     def test_changes_anywhere_never_unfreeze(self) -> None:
         rng = random.Random(self.spec['seed'])
         windows = self.settings.windows

@@ -245,7 +245,9 @@ def loan_months(view: Book, group_of: GroupOf, start: date, end: date) -> dict[G
     for r in view[PANEL]:
         histories.setdefault(r['loan_id'], []).append(r)
     first, last = start.isoformat(), end.isoformat()
-    months: dict[Group, list[rates.LoanMonth]] = {}
+    # Every group of the view gets an entry, even without a loan-month in the window, so that the
+    # minimum-sample check reports it as not estimated instead of leaving it out.
+    months: dict[Group, list[rates.LoanMonth]] = {group_of(loan): [] for loan in register.values()}
     for loan_id, history in histories.items():
         loan = register.get(loan_id)
         if loan is None:
