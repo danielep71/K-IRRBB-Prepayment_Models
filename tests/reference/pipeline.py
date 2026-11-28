@@ -647,8 +647,13 @@ def settings_from(data: Mapping[str, object]) -> Settings:
     w = data['windows']
     assert isinstance(w, dict)
     parse = date.fromisoformat
+
+    def optional(name: str) -> date | None:
+        value = w.get(name)
+        return None if value is None else parse(value)
+    # An absent or null test window is an estimation-only run; Windows refuses a single boundary.
     windows = Windows(parse(w['data_start']), parse(w['data_end']), parse(w['estimation_start']),
-                      parse(w['estimation_end']), parse(w['test_start']), parse(w['test_end']))
+                      parse(w['estimation_end']), optional('test_start'), optional('test_end'))
     include_reneg = data.get('include_reneg', False)
     if not isinstance(include_reneg, bool):
         raise ValueError(f'include_reneg must be true or false: {include_reneg!r}')

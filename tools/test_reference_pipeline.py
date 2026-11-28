@@ -436,6 +436,20 @@ class FreezeCases(unittest.TestCase):
         with self.assertRaises(ValueError):
             pipeline.settings_from({**base, 'include_reneg': 'yes'})
 
+    def test_settings_without_a_test_window(self) -> None:
+        """An estimation-only run: absent or null test boundaries give no test window; one alone is refused."""
+        base = dict(self.spec['settings'])
+        windows = {k: v for k, v in base['windows'].items() if k not in ('test_start', 'test_end')}
+        for declared in (windows, {**windows, 'test_start': None, 'test_end': None}):
+            settings = pipeline.settings_from({**base, 'windows': declared})
+            self.assertIsNone(settings.windows.test_start)
+            self.assertIsNone(settings.windows.test_end)
+            run = pipeline.run_pipeline(self.book, settings)
+            self.assertEqual(sorted(run.parameter_sets), sorted(group_of_key(k) for k in self.spec['parameters']))
+            self.assertEqual(run.forecasts, {})
+        with self.assertRaisesRegex(ValueError, 'both boundaries'):
+            pipeline.settings_from({**base, 'windows': {**windows, 'test_start': base['windows']['test_start']}})
+
     def test_a_group_without_loan_months_is_reported_not_estimated(self) -> None:
         """A segment and currency in the estimation view with no risk-set loan-month in the window is
         below the minimum sample: it is reported as not estimated, never left out."""
