@@ -1,8 +1,8 @@
 {
   "case": "SCN-MONO-01",
   "provenance": {
-    "tool": "property test; tests/reference/derive_cashflows.py (Python 3.13 standard library: fractions, decimal)",
-    "steps": "Fixture: the SCN-BASE-01 book and settings. views: loans B1 and B7 under parallel shocks of -200bp, 0 and +200bp: for B1 incentive 0.03, 0.01 and -0.01, so k (I - x0) = 2, 0 and -2; for B7 0.075, 0.055 and 0.035, so 6.5, 4.5 and 2.5; CPR = (0.02 + 0.28 logistic) x Ramp(age) x Season(month), exp in decimal at 60 digits. Property: in each trial PM1 parameters and margin are drawn from the seeded generator and a shock of 1 to max_shock_bp basis points; every shocked rate stays at or above 0, so the post-shock floor, which is at most 0, cannot bind. For every loan and projected month CPR(up) <= CPR(BASE) <= CPR(down). The property is checked loan by loan: a pool CPR weights loans by balances that differ between scenarios. Negative control: with up and down exchanged the comparison fails in every trial.",
+    "tool": "property test; counterexample; tests/reference/derive_cashflows.py (Python 3.13 standard library: fractions, decimal)",
+    "steps": "Fixture: the SCN-BASE-01 book and settings. views: loans B1 and B7 under parallel shocks of -200bp, 0 and +200bp: for B1 incentive 0.03, 0.01 and -0.01, so k (I - x0) = 2, 0 and -2; for B7 0.075, 0.055 and 0.035, so 6.5, 4.5 and 2.5; CPR = (0.02 + 0.28 logistic) x Ramp(age) x Season(month), exp in decimal at 60 digits. Property: in each trial PM1 parameters and margin are drawn from the seeded generator and a shock of 1 to max_shock_bp basis points; every shocked rate stays at or above 0, so the post-shock floor, which is at most 0, cannot bind. For every loan and projected month CPR(up) <= CPR(BASE) <= CPR(down). Decision M23: the property is required of each loan's CPR, not of the pool CPR, which weights loans by balances that differ between scenarios. pool_out_of_order records a counterexample on the pool_fixture book: two FIXED bullets of 100,000 maturing in January 2027, H at client rate 0.08 and L at 0, curve 0.02, c_min 0, c_max 0.9, k 100, x0 0.03, no ramp, flat seasonal factors, margin 0, parallel shocks of +/-100bp (pool_shock). Each loan's CPR is constant and in order: k (I - x0) = 2, 3 and 4 for H and -6, -5 and -4 for L under up, BASE and down. Pool SMM = sum prepaid / sum (opening - scheduled), of which pool CPR is an increasing function, is above BASE under PAR_UP from November 2024 to December 2026 and below BASE under PAR_DOWN from November 2024 to January 2026, because the fast loan H keeps more of its balance when it prepays more slowly; the maturity month, with nothing left to prepay, is left out. Derived in decimal at 60 digits by derive_cashflows.py (smallest relative gap between the pools about 0.1%); the test checks that the reference finds exactly these months while every loan's CPR stays in order. Negative control: with up and down exchanged the comparison fails in every trial.",
     "date": "2026-11-28",
     "producer": "Daniele Penza"
   },
@@ -13,6 +13,8 @@
   "trials": 100,
   "max_shock_bp": 300,
   "view_shock": "0.02",
+  "pool_fixture": "SCN-MONO-01",
+  "pool_shock": "0.01",
   "views": {
     "B1": {
       "months": ["2024-02-29", "2024-03-31", "2024-04-30", "2024-05-31"],
@@ -26,5 +28,9 @@
       "BASE": ["0.267231290457090518630263884619", "0.296923656063433909589182094021", "0.326616021669777300548100303423", "0.356308387276120691507018512825", "0.326616021669777300548100303423", "0.296923656063433909589182094021"],
       "PAR_UP": ["0.250883738634646625099286843485", "0.278759709594051805665874270539", "0.306635680553456986232461697593", "0.334511651512862166799049124647", "0.306635680553456986232461697593", "0.278759709594051805665874270539"]
     }
+  },
+  "pool_out_of_order": {
+    "up_above_base": ["2024-11-30", "2024-12-31", "2025-01-31", "2025-02-28", "2025-03-31", "2025-04-30", "2025-05-31", "2025-06-30", "2025-07-31", "2025-08-31", "2025-09-30", "2025-10-31", "2025-11-30", "2025-12-31", "2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30", "2026-05-31", "2026-06-30", "2026-07-31", "2026-08-31", "2026-09-30", "2026-10-31", "2026-11-30", "2026-12-31"],
+    "down_below_base": ["2024-11-30", "2024-12-31", "2025-01-31", "2025-02-28", "2025-03-31", "2025-04-30", "2025-05-31", "2025-06-30", "2025-07-31", "2025-08-31", "2025-09-30", "2025-10-31", "2025-11-30", "2025-12-31", "2026-01-31"]
   }
 }

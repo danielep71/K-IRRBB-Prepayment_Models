@@ -5,13 +5,15 @@ as-of date: interest at client_rate / 12 on the opening balance; scheduled princ
 months, from the amortisation type and the balance after earlier prepayments; prepayment
 SMM x (opening - scheduled); the final repayment at maturity; for RESET and FLOAT loans the
 balance at the next reset leaves as a repricing cash flow. An annuity is re-amortised over its
-remaining term after a prepayment, so it keeps its maturity and its instalment falls (M6).
-Amounts are binary floating point and never rounded.
+remaining term after a prepayment, so it keeps its maturity and its instalment falls (M6); an
+annuity paid every p months uses the periodic rate client_rate x p / 12 (M21), while interest
+stays monthly. In the reset month scheduled principal and prepayment are projected as in any
+month and the remaining balance reprices; a reset in the maturity month is the final repayment
+(M22). Amounts are binary floating point and never rounded.
 
 Where the contract leaves a treatment open, the reference refuses the input with
-ContractQuestion instead of choosing one: the periodic rate of an annuity paid every 3, 6 or 12
-months; payment months when anchoring at origination and at maturity disagree; a reset month
-that is also an amortising payment month, carries a positive SMM or is the maturity month.
+ContractQuestion instead of choosing one: payment months of an amortising loan whose term is not
+a multiple of payment_months, where anchoring at origination and at maturity disagree.
 """
 from __future__ import annotations
 
@@ -116,13 +118,11 @@ def next_reset(loan: Loan, as_of: date) -> date | None:
 
 
 def projection_months(loan: Loan, as_of: date) -> list[date]:
-    """Month ends projected: up to maturity, or up to the next reset when it comes first."""
+    """Month ends projected: up to maturity, or up to the next reset when it comes first (M22)."""
     maturity = month_end(loan.maturity_date)
     if maturity <= as_of:
         raise ValueError(f'{loan.loan_id}: matures on or before the as-of date')
     reset = next_reset(loan, as_of)
-    if reset == maturity:
-        raise ContractQuestion(f'{loan.loan_id}: reset in the maturity month (final repayment or repricing)')
     end = reset if reset is not None and reset < maturity else maturity
     return [add_months(as_of, k) for k in range(1, months_between(as_of, end) + 1)]
 
@@ -143,8 +143,8 @@ def payment_months(loan: Loan, as_of: date) -> list[date]:
             if add_months(maturity, -step * j) > as_of]
 
 
-def annuity_principal(balance: float, monthly_rate: float, payments: int) -> float:
-    """Principal part of the level instalment repaying ``balance`` in ``payments`` monthly payments.
+def annuity_principal(balance: float, periodic_rate: float, payments: int) -> float:
+    """Principal part of the level instalment repaying ``balance`` in ``payments`` periodic payments.
 
     instalment - rate x balance = balance x rate / ((1 + rate)^n - 1), with (1 + rate)^n - 1
     as expm1(n log1p(rate)) so that a rate near zero keeps full precision; balance / n at zero.
@@ -153,44 +153,40 @@ def annuity_principal(balance: float, monthly_rate: float, payments: int) -> flo
         raise ValueError('an annuity needs at least one remaining payment')
     if payments == 1:
         return balance
-    if monthly_rate == 0.0:
+    if periodic_rate == 0.0:
         return balance / payments
-    return balance * monthly_rate / math.expm1(payments * math.log1p(monthly_rate))
+    return balance * periodic_rate / math.expm1(payments * math.log1p(periodic_rate))
 
 
 def project(position: Position, cprs: Sequence[float]) -> list[Month]:
     """Project one loan monthly from its as-of date, with the CPR of each projected month."""
     loan, as_of = position.loan, position.as_of_date
-    if loan.amortisation == 'ANNUITY' and loan.payment_months != 1:
-        raise ContractQuestion(f'{loan.loan_id}: periodic rate of an annuity paid every {loan.payment_months} months')
     months = projection_months(loan, as_of)
     if len(cprs) != len(months):
         raise ValueError(f'{loan.loan_id}: {len(cprs)} CPRs for {len(months)} projected months')
     payments = payment_months(loan, as_of)
+    maturity = month_end(loan.maturity_date)
     reset = next_reset(loan, as_of)
     balance, rate = position.balance, position.client_rate
+    periodic_rate = rate * loan.payment_months / 12.0    # M21: client_rate x p / 12
     result: list[Month] = []
     for k, (when, cpr) in enumerate(zip(months, cprs), start=1):
         opening = balance
-        interest = rate / 12.0 * opening
+        interest = rate / 12.0 * opening    # monthly, payment month or not
         smm = rates.smm_from_cpr(cpr)
-        repricing = 0.0
-        if when == reset:
-            if smm != 0.0 or (when in payments and loan.amortisation != 'BULLET'):
-                raise ContractQuestion(f'{loan.loan_id}: scheduled principal or prepayment in the reset month')
-            scheduled = prepaid = 0.0
-            repricing = opening
-        else:
-            scheduled = 0.0
-            if when in payments:
-                remaining = sum(1 for payment in payments if payment >= when)
-                if loan.amortisation == 'ANNUITY':
-                    scheduled = annuity_principal(opening, rate / 12.0, remaining)
-                elif loan.amortisation == 'LINEAR':
-                    scheduled = opening / remaining
-                else:
-                    scheduled = opening
-            prepaid = smm * (opening - scheduled)
+        scheduled = 0.0
+        if when in payments:
+            remaining = sum(1 for payment in payments if payment >= when)
+            if loan.amortisation == 'ANNUITY':
+                scheduled = annuity_principal(opening, periodic_rate, remaining)
+            elif loan.amortisation == 'LINEAR':
+                scheduled = opening / remaining
+            else:
+                scheduled = opening
+        prepaid = smm * (opening - scheduled)
+        # M22: at a reset before maturity the balance left after scheduled principal and prepayment
+        # reprices; a reset in the maturity month is the final repayment above.
+        repricing = opening - scheduled - prepaid if when == reset and when < maturity else 0.0
         closing = opening - scheduled - prepaid - repricing
         result.append(Month(k, when, opening, interest, scheduled, prepaid, repricing, closing, cpr, smm))
         balance = closing

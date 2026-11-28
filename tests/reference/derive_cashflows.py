@@ -6,11 +6,15 @@ test_reference_cashflows.py checks that the committed files still equal this der
 
 The schedules of the CF cases are computed month by month in rationals (fractions.Fraction),
 exact before the final rounding. Every CPR in their fixtures is 1 - (1 - s)^12 for a rational
-SMM s, which is recovered by an exact integer twelfth root, so no rounded root enters. The
-annuity instalment is B j (1 + j)^n / ((1 + j)^n - 1) with j = client_rate / 12 and n the
-remaining monthly payments, B / n at j = 0. The scenario views use decimal arithmetic at 60
-significant digits for exp and the twelfth root. Every value is rounded half-even to 30
-significant digits.
+SMM s, which is recovered by an exact integer twelfth root, so no rounded root enters. Interest
+is j x opening in every month with j = client_rate / 12. The annuity instalment due in a payment
+month is B i (1 + i)^n / ((1 + i)^n - 1), its principal part B i / ((1 + i)^n - 1), with B the
+opening balance of that month, i = client_rate x p / 12 the periodic rate of payments every p
+months (M21) and n the payments left to maturity; B / n at i = 0. In the month of a reset before
+maturity, scheduled principal and prepayment are taken first and what is left reprices; a reset
+in the maturity month leaves nothing to reprice (M22). The scenario views and the pool
+counterexample of SCN-MONO-01 (M23) use decimal arithmetic at 60 significant digits for exp and
+the twelfth root. Every value is rounded half-even to 30 significant digits.
 """
 from __future__ import annotations
 
@@ -28,6 +32,8 @@ MEASURES = ('opening', 'interest', 'scheduled', 'prepaid', 'repricing', 'closing
 SCENARIO_BOOK = 'SCN-BASE-01'
 VIEW_LOANS = ('B1', 'B7')
 VIEW_SHOCK = Decimal('0.02')
+POOL_BOOK = 'SCN-MONO-01'
+POOL_SHOCK = Decimal('0.01')
 
 
 def text(value: Fraction | Decimal) -> str:
@@ -83,36 +89,31 @@ def schedule(loan: dict[str, str], position: dict[str, str], smms: dict[tuple[st
     as_of, maturity = month(position['as_of_date']), month(loan['maturity_date'])
     step, kind = int(loan['payment_months']), loan['amortisation']
     reset = next_reset(loan, as_of)
-    assert reset != maturity
     end = reset if reset is not None and reset < maturity else maturity
     if kind == 'BULLET':
         payments = {maturity}
     else:
         assert (maturity - month(loan['origination_date'])) % step == 0, 'payment anchors differ'
-        assert kind == 'LINEAR' or step == 1, 'annuity periodic rate not fixed by the contract'
         payments = {m for m in range(as_of + 1, maturity + 1) if (maturity - m) % step == 0}
     j = Fraction(position['client_rate']) / 12
+    i = Fraction(position['client_rate']) * step / 12
     balance = Fraction(position['balance'])
     out: dict[str, list[str]] = {name: [] for name in ('months', *MEASURES, 'instalment')}
     for m in range(as_of + 1, end + 1):
         opening, smm = balance, smms.get((loan['loan_id'], m), Fraction(0))
-        scheduled = prepaid = repricing = Fraction(0)
-        if m == reset:
-            assert smm == 0 and (m not in payments or kind == 'BULLET'), 'reset-month treatment not fixed'
-            repricing = opening
-        else:
-            if m in payments:
-                n = sum(1 for p in payments if p >= m)
-                if kind == 'BULLET':
-                    scheduled = opening
-                elif kind == 'LINEAR':
-                    scheduled = opening / n
-                elif j == 0:
-                    scheduled = opening / n
-                else:
-                    growth = (1 + j) ** n
-                    scheduled = opening * j * growth / (growth - 1) - j * opening
-            prepaid = smm * (opening - scheduled)
+        scheduled = repricing = Fraction(0)
+        if m in payments:
+            n = sum(1 for p in payments if p >= m)
+            if kind == 'BULLET':
+                scheduled = opening
+            elif kind == 'LINEAR' or i == 0:
+                scheduled = opening / n
+            else:
+                growth = (1 + i) ** n
+                scheduled = opening * i * growth / (growth - 1) - i * opening
+        prepaid = smm * (opening - scheduled)
+        if m == reset and m < maturity:
+            repricing = opening - scheduled - prepaid
         balance = opening - scheduled - prepaid - repricing
         values = (opening, j * opening, scheduled, prepaid, repricing, balance, j * opening + scheduled)
         out['months'].append(month_end(m))
@@ -129,6 +130,8 @@ def derive_book(case: str, instalments: bool) -> dict[str, dict[str, list[str]]]
     result = {}
     for position in rows(folder / 'positions.csv'):
         flows = schedule(loans[position['loan_id']], position, smms)
+        # The instalment column is interest + scheduled of one month: monthly payers only.
+        assert not instalments or loans[position['loan_id']]['payment_months'] == '1'
         if not instalments:
             del flows['instalment']
         result[position['loan_id']] = flows
@@ -185,6 +188,54 @@ def scenario_views() -> tuple[dict[str, dict[str, list[str]]], dict[str, dict[st
     return {k: v[0] for k, v in views.items()}, {k: v[1] for k, v in views.items()}
 
 
+def pool_counterexample() -> dict[str, list[str]]:
+    """Month ends where the pool CPR of the POOL_BOOK book is out of the per-loan order (M23).
+
+    Every loan of the book is a FIXED bullet maturing in one month, with no ramp and flat
+    seasonal factors, so its PM1 CPR is constant over the projection and, as M23 requires, no
+    higher under a parallel up shock of POOL_SHOCK than under BASE and no lower under the down
+    shock. Balances fall by (1 - SMM) each month; the pool SMM sum SMM x balance / sum balance,
+    of which pool CPR is an increasing function, weights the loans by balances that differ by
+    scenario. The maturity month, with no exposure left to prepay, is left out.
+    """
+    folder = FIXTURES / POOL_BOOK
+    settings = {row['name']: Decimal(row['value']) for row in rows(folder / 'settings.csv')}
+    loans = {row['loan_id']: row for row in rows(folder / 'loans.csv')}
+    positions = rows(folder / 'positions.csv')
+    as_of = month(positions[0]['as_of_date'])
+    maturity = month(loans[positions[0]['loan_id']]['maturity_date'])
+    curve = next(Decimal(row['rate']) for row in rows(folder / 'market_rates.csv') if month(row['as_of_date']) == as_of)
+    assert settings['b'] == 0 and settings['lag'] == 1 and settings['a_ramp'] == 0
+    assert all(settings[f'season_{m:02d}'] == 1 for m in range(1, 13))
+    for position in positions:
+        loan = loans[position['loan_id']]
+        assert month(position['as_of_date']) == as_of and month(loan['maturity_date']) == maturity
+        assert (loan['rate_type'], loan['amortisation'], loan['penalty_type']) == ('FIXED', 'BULLET', 'NONE')
+        assert loan['currency'] == 'EUR' and curve - POOL_SHOCK >= 0
+    months = list(range(as_of + 1, maturity))
+    pools: dict[str, list[Decimal]] = {}
+    with localcontext(Context(prec=60)):
+        for name, shock in (('PAR_DOWN', -POOL_SHOCK), ('BASE', Decimal(0)), ('PAR_UP', POOL_SHOCK)):
+            smm: dict[str, Decimal] = {}
+            balance: dict[str, Decimal] = {}
+            for position in positions:
+                incentive = Decimal(position['client_rate']) - (curve + shock + settings['margin'])
+                logistic = 1 / (1 + (-settings['k'] * (incentive - settings['x0'])).exp())
+                cpr = min(Decimal(1), max(Decimal(0), settings['c_min'] + (settings['c_max'] - settings['c_min'])
+                                          * logistic))
+                smm[position['loan_id']] = 1 - (1 - cpr) ** (Decimal(1) / 12)
+                balance[position['loan_id']] = Decimal(position['balance'])
+            pools[name] = []
+            for _ in months:
+                exposure = sum(balance.values(), Decimal(0))
+                pools[name].append(sum((smm[i] * balance[i] for i in balance), Decimal(0)) / exposure)
+                balance = {i: b * (1 - smm[i]) for i, b in balance.items()}
+    return {'up_above_base': [month_end(m) for m, up, base in zip(months, pools['PAR_UP'], pools['BASE'])
+                              if up > base],
+            'down_below_base': [month_end(m) for m, down, base in zip(months, pools['PAR_DOWN'], pools['BASE'])
+                                if down < base]}
+
+
 def derive() -> dict[str, dict[str, object]]:
     base_view, mono_view = scenario_views()
     return {
@@ -192,7 +243,7 @@ def derive() -> dict[str, dict[str, object]]:
         'CF-PREPAY-01': {'loans': derive_book('CF-PREPAY-01', True)},
         'CF-RESET-01': {'loans': derive_book('CF-RESET-01', False)},
         'SCN-BASE-01': {'views': base_view},
-        'SCN-MONO-01': {'views': mono_view},
+        'SCN-MONO-01': {'views': mono_view, 'pool_out_of_order': pool_counterexample()},
     }
 
 
