@@ -237,10 +237,11 @@ class PM1FailCases(Checks):
 
     def test_boundary_conditions_at_their_thresholds(self) -> None:
         """Decision M20 checked directly at constructed values, not through a fit: each condition holds at
-        its threshold exactly (<= eps, >= 1 - eps, >= K_max) and not one representable number inside it,
-        and no other condition holds at either value."""
+        its threshold exactly (<= eps, >= 1 - eps, >= K_max, x0 one representable number outside the
+        incentives) and not one representable number inside it, and no other condition holds at either value."""
         defaults = fail_fixture()['defaults']
         eps, k_max = float(defaults['eps']), float(defaults['k_max'])
+        span = (-0.009875, 0.0087)
         gap_low = 1.25e-6    # (gap_low + eps) - gap_low is eps exactly in binary floating point
         self.assertEqual((gap_low + eps) - gap_low, eps)
         cases = {
@@ -251,20 +252,29 @@ class PM1FailCases(Checks):
                                      (gap_low, math.nextafter(gap_low + eps, 1.0), 300.0, 0.003)),
             'k <= eps': ((0.015, 0.32, eps, 0.003), (0.015, 0.32, math.nextafter(eps, 1.0), 0.003)),
             'k >= K_max': ((0.015, 0.32, k_max, 0.003), (0.015, 0.32, math.nextafter(k_max, 0.0), 0.003)),
+            'x0 outside [min I, max I]': ((0.015, 0.32, 300.0, math.nextafter(span[0], -1.0)),
+                                          (0.015, 0.32, 300.0, span[0])),
         }
         self.assertEqual(tuple(cases), models.BOUNDARY_CONDITIONS)
         for name, (at, inside) in cases.items():
             with self.subTest(condition=name):
-                self.assertEqual(models.boundary_conditions(models.Curve(*at), eps, k_max), [name])
-                self.assertEqual(models.boundary_conditions(models.Curve(*inside), eps, k_max), [])
+                self.assertEqual(models.boundary_conditions(models.Curve(*at), eps, k_max, span), [name])
+                self.assertEqual(models.boundary_conditions(models.Curve(*inside), eps, k_max, span), [])
+        above = models.Curve(0.015, 0.32, 300.0, math.nextafter(span[1], 1.0))
+        self.assertEqual(models.boundary_conditions(above, eps, k_max, span), ['x0 outside [min I, max I]'])
+        self.assertEqual(models.boundary_conditions(models.Curve(0.015, 0.32, 300.0, span[1]), eps, k_max, span), [])
+        with self.assertRaises(ValueError):
+            models.boundary_conditions(models.Curve(0.015, 0.32, 300.0, 0.0), eps, k_max, (0.01, -0.01))
 
     def test_fitted_optima_are_inside_the_thresholds(self) -> None:
         """The recorded eps and K_max leave the PM1-FIT-01 optimum and design parameters estimated."""
         spec = expected('PM1-FIT-01')
-        _, _, fixture = fit_case()
+        _, rows, fixture = fit_case()
         eps, k_max = float(fixture['optimiser']['eps']), float(fixture['optimiser']['k_max'])
+        span = (min(row.incentive for row in rows), max(row.incentive for row in rows))
+        self.assertEqual(span, (-0.009875, 0.0087))
         for values in (spec['parameters'], spec['check']['design_parameters']):
-            self.assertEqual(models.boundary_conditions(curve(values), eps, k_max), [])
+            self.assertEqual(models.boundary_conditions(curve(values), eps, k_max, span), [])
 
     def test_m20_settings_are_recorded_and_valid(self) -> None:
         good = settings({'c_min': '0.05', 'c_max': '0.5', 'k': '100', 'x0': '0'}, fail_fixture()['defaults'])
@@ -278,7 +288,8 @@ class PM1FailCases(Checks):
         """#230: on the near_one sample a single start stops where the S-curve is saturated over every
         incentive, a plateau Nelder-Mead reports as converged. The objective there is far above the
         objective at a hand-chosen point, without any optimiser, so that stop is not the optimum; the
-        recorded starts of near_one_starts never let it decide the fit."""
+        recorded starts of near_one_starts never let it decide the fit, and since #229 its x0, beyond the
+        incentives, makes a single start stopping there not estimated."""
         fixture = fail_fixture()
         variant = {**fixture['defaults'], **fixture['variants']['near_one_starts']}
         _, rows = models.read_fit_rows(FIXTURES / variant['data'])
@@ -289,16 +300,17 @@ class PM1FailCases(Checks):
         incentives = [row.incentive for row in rows]
         self.assertTrue(all(models.logistic(plateau.k * (i - plateau.x0)) > 1.0 - 1e-15 for i in incentives))
         self.assertGreater(models.objective(plateau, assume, fitted), 10.0 * models.objective(hand, assume, fitted))
+        self.assertLess(plateau.x0, min(incentives))
+        self.assertIn('x0 outside [min I, max I]', models.boundary_conditions(
+            plateau, float(variant['eps']), float(variant['k_max']), (min(incentives), max(incentives))))
         alone = models.fit(rows, assume, settings(variant['start'], fixture['defaults']))
-        self.assertTrue(alone.estimated, 'a single default start stops on the plateau (the limitation #230 records)')
-        assert alone.curve is not None and alone.objective is not None
-        self.assertLess(alone.curve.x0, min(incentives))
-        self.assertGreater(alone.objective, 10.0 * models.objective(hand, assume, fitted))
+        self.assertEqual((alone.estimated, alone.reason), (False, models.AT_BOUNDARY), 'the plateau stop (#229)')
         self.assertFalse(fail_fit('near_one_starts').estimated)
 
     def test_the_lowest_objective_over_the_starts_decides(self) -> None:
-        """#230: from a start on the saturated plateau alone the search stops far above the optimum; with the
-        default start recorded too, the fit keeps the lower objective, inside the incentives."""
+        """#230: from a start on the saturated plateau alone the search stops with x0 beyond the incentives,
+        not estimated since #229; with the default start recorded too, the fit keeps the lower objective,
+        inside the incentives, and every recorded start runs."""
         fixture = fail_fixture()
         variant = {**fixture['defaults'], **fixture['variants']['plateau_start_with_default']}
         _, rows = models.read_fit_rows(FIXTURES / variant['data'])
@@ -307,10 +319,8 @@ class PM1FailCases(Checks):
         trapped = models.fit(rows, assume, settings(variant['start'], fixture['defaults']))
         alone = models.fit(rows, assume, settings(variant['more_starts'][0], fixture['defaults']))
         both = fail_fit('plateau_start_with_default')
-        assert trapped.objective is not None and alone.objective is not None and both.objective is not None
-        assert both.curve is not None and trapped.curve is not None
-        self.assertGreater(trapped.objective, 1000.0 * alone.objective)
-        self.assertLess(trapped.curve.x0, min(incentives))
+        assert alone.objective is not None and both.objective is not None and both.curve is not None
+        self.assertEqual((trapped.estimated, trapped.reason), (False, models.AT_BOUNDARY), 'x0 beyond the incentives')
         self.assertEqual(both.objective, alone.objective)
         self.assertEqual(both.iterations, trapped.iterations + alone.iterations, 'every recorded start runs')
         self.assertTrue(min(incentives) <= both.curve.x0 <= max(incentives))
