@@ -1,6 +1,7 @@
 """Rate-incentive and overlay cases: run the references on each fixture and compare with its expected file."""
 from __future__ import annotations
 
+import calendar
 import json
 import random
 import sys
@@ -42,6 +43,12 @@ def optional_date(text: str) -> date | None:
     return date.fromisoformat(text) if text else None
 
 
+def month_end_after(s: date) -> date:
+    """The month end one month after month end s."""
+    year, index = divmod(s.year * 12 + s.month, 12)
+    return date(year, index + 1, calendar.monthrange(year, index + 1)[1])
+
+
 class IncentiveCases(unittest.TestCase):
     def assert_near(self, value: float, reference: str, tolerance: str, label: str) -> None:
         self.assertTrue(within(value, reference, tolerance), f'{label}: {value!r} against {reference}')
@@ -54,6 +61,9 @@ class IncentiveCases(unittest.TestCase):
         series = settings['refi_curve_series']
         months = incentive.read_incentive_months(FIXTURES / 'INC-CALC-01' / 'loan_months.csv')
         self.assertEqual(sorted(f'{m.loan_id}|{m.as_of_date}' for m in months), sorted(spec['incentives']))
+        signs = {Fraction(want['refinancing_rate']) > 0 for want in spec['incentives'].values()
+                 if Fraction(want['refinancing_rate']) != 0}
+        self.assertEqual(signs, {False, True}, 'R of both signs, where a conversion under M19 would show')
         for month in months:
             key = f'{month.loan_id}|{month.as_of_date}'
             want = spec['incentives'][key]
@@ -69,7 +79,23 @@ class IncentiveCases(unittest.TestCase):
             for lag in (0, 2):
                 other = incentive.market_rate(rates, series, month.currency,
                                               incentive.rate_date(month.as_of_date, lag), month.term_years)
-                self.assertFalse(within(other, '0', tol), f'{key}: the fixture separates lag {lag} from M4')
+                self.assertFalse(within(other, want['refinancing_rate'], tol),
+                                 f'{key}: the fixture separates lag {lag} from M4')
+
+    def test_inc_calc_01_curve_gaps_are_refused(self) -> None:
+        settings = expected('INC-CALC-01')['settings']
+        rates = incentive.read_market_rates(FIXTURES / 'INC-CALC-01' / 'market_rates.csv')
+        months = incentive.read_incentive_months(FIXTURES / 'INC-CALC-01' / 'loan_months.csv')
+        month = next(m for m in months if m.loan_id == 'C2')
+        s = incentive.rate_date(month.as_of_date)
+        gap = [row for row in rates if not (row.as_of_date == s and row.rate_id == 'EUR_SWAP_60M')]
+        with self.assertRaises(ValueError, msg='a configured series without a rate at t - L'):
+            incentive.loan_month_incentive(month, gap, settings['refi_curve_series'], margins(settings))
+        twin = [*rates, replace(next(r for r in rates if r.as_of_date == s and r.rate_id == 'EUR_SWAP_60M'),
+                                rate_id='EUR_SWAP_60M_B')]
+        with self.assertRaises(ValueError, msg='two configured series with one tenor'):
+            incentive.loan_month_incentive(month, twin, [*settings['refi_curve_series'], 'EUR_SWAP_60M_B'],
+                                           margins(settings))
 
     def test_inc_calc_01_term_ends(self) -> None:
         want = expected('INC-CALC-01')['term_ends']
@@ -96,10 +122,23 @@ class IncentiveCases(unittest.TestCase):
         queries = incentive.read_rows(FIXTURES / 'INC-CURVE-01' / 'queries.csv',
                                       ('label', 'as_of_date', 'currency', 'term_years'))
         self.assertEqual(sorted(q['label'] for q in queries), sorted(spec['rates']))
+        tol = spec['tolerance']
+        controls: dict[str, dict[str, str]] = spec['conversion_controls']
         for query in queries:
-            rate = incentive.market_rate(rates, series, query['currency'], date.fromisoformat(query['as_of_date']),
-                                         float(query['term_years']))
-            self.assert_near(rate, spec['rates'][query['label']], spec['tolerance'], query['label'])
+            label, s = query['label'], date.fromisoformat(query['as_of_date'])
+            quoted = spec['rates'][label]
+            rate = incentive.market_rate(rates, series, query['currency'], s, float(query['term_years']))
+            self.assert_near(rate, quoted, tol, label)
+            month = incentive.IncentiveMonth(label, 'SEG', query['currency'], month_end_after(s), 0.0,
+                                             float(query['term_years']), 'NONE', None)
+            value = incentive.loan_month_incentive(month, rates, series, {'SEG': 0.0})
+            self.assert_near(-value, quoted, tol, f'{label}: R enters I as quoted (M19)')
+            for convention, points in controls.items():
+                bound = Fraction(tol.split()[1])
+                self.assertGreater(abs(Fraction(points[label]) - Fraction(quoted)), bound,
+                                   f'{label}: the query separates {convention} from M19')
+                self.assertFalse(within(rate, points[label], tol), f'{label}: R is not {convention}')
+                self.assertFalse(within(-value, points[label], tol), f'{label}: I does not use {convention}')
         with self.assertRaises(ValueError):
             incentive.market_rate(rates, series, 'EUR', date(2024, 2, 29), -0.5)
         with self.assertRaises(ValueError):
@@ -151,6 +190,9 @@ class IncentiveCases(unittest.TestCase):
                      for row in rates]
             self.assertNotEqual(incentive.loan_month_incentive(month, moved, series, margin), base,
                                 f'{key}: negative control, a rate at t - L moves the incentive')
+            late = incentive.MarketRate(month.as_of_date, 'LATE_SERIES', month.currency, 36, 0.5)
+            self.assertEqual(incentive.loan_month_incentive(month, [*rates, late], [*series, 'LATE_SERIES'], margin),
+                             base, f'{key}: a configured series first quoted after t - L')
 
     def test_expected_values_equal_their_derivation(self) -> None:
         derived = derive_inc_scn.derive()
