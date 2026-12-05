@@ -35,10 +35,12 @@ if not defined NAME (
 )
 if /i "%NAME%"=="prepay.xlsm" (set "BUILD=Production") else (set "BUILD=Test")
 
+rem The full path of the first Python 3.10+ found, so every later step uses
+rem the interpreter that passed the check, whatever "py" defaults to.
 set "PY="
-python -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>nul && set "PY=python"
+for /f "usebackq tokens=1* delims==" %%a in (`python -c "import sys; print('PY=' + sys.executable if sys.version_info >= (3, 10) else '')" 2^>nul`) do if "%%a"=="PY" set "PY=%%b"
 if not defined PY (
-    py -3 -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>nul && set "PY=py"
+    for /f "usebackq tokens=1* delims==" %%a in (`py -3 -c "import sys; print('PY=' + sys.executable if sys.version_info >= (3, 10) else '')" 2^>nul`) do if "%%a"=="PY" set "PY=%%b"
 )
 if not defined PY (
     echo ERROR: Python 3.10 or later was not found on PATH.
@@ -46,10 +48,10 @@ if not defined PY (
     pause
     exit /b 1
 )
-%PY% -c "import xlsxwriter" >nul 2>nul
+"%PY%" -c "import xlsxwriter" >nul 2>nul
 if errorlevel 1 (
     echo ERROR: the build requirements are not installed. Run, from the checkout:
-    echo   %PY% -m pip install --require-hashes --only-binary=:all: -r tools\requirements-build.txt
+    echo   "%PY%" -m pip install --require-hashes --only-binary=:all: -r tools\requirements-build.txt
     echo.
     pause
     exit /b 1
@@ -68,7 +70,7 @@ echo Workbook, replaced if it exists:
 echo   "%OUTPUT%"
 echo.
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT%" -Build %BUILD% -OutputPath "%OUTPUT%" -Python %PY% -Force
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT%" -Build %BUILD% -OutputPath "%OUTPUT%" -Python "%PY%" -Force
 set "RC=%ERRORLEVEL%"
 
 echo.

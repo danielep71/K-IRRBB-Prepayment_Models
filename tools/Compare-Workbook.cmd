@@ -36,10 +36,12 @@ if not exist "%WORKBOOK%" (
     exit /b 1
 )
 
+rem The full path of the first Python 3.10+ found, so every later step uses
+rem the interpreter that passed the check, whatever "py" defaults to.
 set "PY="
-python -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>nul && set "PY=python"
+for /f "usebackq tokens=1* delims==" %%a in (`python -c "import sys; print('PY=' + sys.executable if sys.version_info >= (3, 10) else '')" 2^>nul`) do if "%%a"=="PY" set "PY=%%b"
 if not defined PY (
-    py -3 -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>nul && set "PY=py"
+    for /f "usebackq tokens=1* delims==" %%a in (`py -3 -c "import sys; print('PY=' + sys.executable if sys.version_info >= (3, 10) else '')" 2^>nul`) do if "%%a"=="PY" set "PY=%%b"
 )
 if not defined PY (
     echo ERROR: Python 3.10 or later was not found on PATH.
@@ -52,7 +54,7 @@ set "BUILD="
 set "COMMIT="
 set "RECORD=%WORKBOOK%.build.json"
 if exist "%RECORD%" (
-    for /f "usebackq tokens=1,2" %%a in (`%PY% -c "import json, os; r = json.load(open(os.environ['RECORD'], encoding='utf-8-sig')); print(r['build'], r['commit'])"`) do (
+    for /f "usebackq tokens=1,2" %%a in (`call "%PY%" -c "import json, os; r = json.load(open(os.environ['RECORD'], encoding='utf-8-sig')); print(r['build'], r['commit'])"`) do (
         set "BUILD=%%a"
         set "COMMIT=%%b"
     )
@@ -93,11 +95,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT%" -WorkbookPath
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" goto done
 
-%PY% tools\components.py stage --build %STAGE_BUILD% --commit %COMMIT% --out "%OUT%\stage"
+"%PY%" tools\components.py stage --build %STAGE_BUILD% --commit %COMMIT% --out "%OUT%\stage"
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" goto done
 
-%PY% tools\components.py compare --manifest "%OUT%\stage\manifest.json" --export "%OUT%\export"
+"%PY%" tools\components.py compare --manifest "%OUT%\stage\manifest.json" --export "%OUT%\export"
 set "RC=%ERRORLEVEL%"
 
 :done

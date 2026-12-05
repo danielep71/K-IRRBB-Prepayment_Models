@@ -365,7 +365,15 @@ class Launchers(unittest.TestCase):
                 if 'echo ' in line:
                     shown = re.sub(r'"[^"]*"', '', line.split('echo ', 1)[1])
                     for variable in re.findall(r'%([A-Z_]+)%', shown):
-                        self.assertIn(variable, ('RC', 'PY'), f'{name}: quote %{variable}% in: {line}')
+                        self.assertEqual(variable, 'RC', f'{name}: quote %{variable}% in: {line}')
+
+    def test_python_is_the_probed_interpreter(self) -> None:
+        # The path of the interpreter that passed the version check, quoted at every use.
+        for name in self.LAUNCHERS:
+            text = (ROOT / 'tools' / name).read_text(encoding='ascii')
+            self.assertEqual(text.count('set "PY=%%b"'), 2, name)
+            self.assertNotRegex(text, r'set "PY=[a-z]', name)
+            self.assertEqual(text.count('%PY%'), text.count('"%PY%"'), name)
 
     def test_pip_installs_verify_hashes(self) -> None:
         for name in self.LAUNCHERS:
