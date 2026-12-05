@@ -247,7 +247,7 @@ Amounts in different currencies are never added together. Totals keep input prec
 
 ## Dataset size
 
-A worksheet holds at most 1,048,576 rows; 50,000 loans over 120 months already exceed it. The input route (decision D1) streams the CSV files with VBA file input into in-memory arrays and aggregates, keeping only summaries, parameters and results on worksheets. Reading a user-selected file is a file-system access that [SECURITY.md](../../SECURITY.md) requires to be agreed in an issue before implementation. Nothing about performance is claimed here.
+A worksheet holds at most 1,048,576 rows; 50,000 loans over 120 months already exceed it. The input route (decision D1) reads the CSV files with VBA file input into in-memory arrays and aggregates, keeping only summaries, parameters and results on worksheets. "Streamed" in D1 means read by VBA file input straight into memory, never through a worksheet; it does not require reading in blocks, and each file is read whole (workbook decision W10; interpretation recorded on 2026-12-05, #42). Reading a user-selected file is a file-system access that [SECURITY.md](../../SECURITY.md) requires to be agreed in an issue before implementation. Nothing about performance is claimed here.
 
 ## Lineage
 
@@ -273,7 +273,7 @@ Hand-constructed synthetic inputs and independently derived expected files for a
 
 | # | Decision | Outcome | Status |
 | ---: | --- | --- | --- |
-| D1 | Input granularity and route | Loan-level CSV files streamed by VBA file input; no segment-level input | Accepted 2026-10-21 |
+| D1 | Input granularity and route | Loan-level CSV files streamed by VBA file input, that is read straight into memory, never through a worksheet; each file is read whole (W10; wording clarified 2026-12-05, #42); no segment-level input | Accepted 2026-10-21 |
 | D2 | Segment list | `MTG_FIX`, `MTG_RST`, `MTG_FLT`, `CON_FIX`, `SME_FIX` | Accepted 2026-10-21 |
 | D3 | Scheduled vs prepaid principal | Supplied by the source and checked by the balance identity; no toolkit derivation from the contractual schedule | Accepted 2026-10-21 |
 | D4 | Internal refinancing (`RENEG`) | Excluded from the SMM numerator and denominator by default, reported separately; inclusion is a run setting recorded in the parameter set. When included, the transferred principal `-other_change` is the numerator | Accepted 2026-10-21; amended 2026-10-21 after review of #24; amended 2026-10-26 by D11 (#49) |
