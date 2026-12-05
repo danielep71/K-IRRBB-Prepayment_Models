@@ -251,5 +251,23 @@ class ImportSourceOrder(unittest.TestCase):
             self.assertLess(capacity, code.index(later), later)
 
 
+class PreparedDatasetDiscard(unittest.TestCase):
+    """An argument error must not leave an earlier prepared dataset to commit."""
+
+    SOURCE = (ROOT / 'src/modules/PREPAY_Dataset.bas').read_text(encoding='ascii')
+
+    def code(self, signature: str) -> str:
+        start = self.SOURCE.index(signature)
+        body = self.SOURCE[start:self.SOURCE.index('\nEnd ', start)]
+        return '\n'.join(line for line in body.splitlines() if not line.lstrip().startswith("'"))
+
+    def test_discard_comes_before_every_argument_check(self) -> None:
+        for signature, first_check in (
+                ('Public Function PREPAY_Import(', 'Fail '),
+                ('Private Function ValidateAndStage(', 'CheckBytes ')):
+            code = self.code(signature)
+            self.assertLess(code.index('CORE_DatasetDiscard'), code.index(first_check), signature)
+
+
 if __name__ == '__main__':
     unittest.main()

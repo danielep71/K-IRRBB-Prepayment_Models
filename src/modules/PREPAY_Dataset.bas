@@ -131,15 +131,16 @@ Public Function PREPAY_Import( _
 '   The number of errors; 0 when the import was accepted and committed
 '
 ' BEHAVIOR
-'   Checks RunId, validates and prepares the dataset as
-'   PREPAY_ValidateImport, then commits it when there is no error
+'   Drops any prepared dataset, checks RunId, validates and prepares the
+'   dataset as PREPAY_ValidateImport, then commits it when there is no error
 '
 ' ERROR POLICY
 '   Raises vbObjectError + 1002 for an argument of the wrong form, before
-'   any validation; the accepted dataset is then unchanged
+'   any validation; the accepted dataset is then unchanged and no dataset
+'   is prepared
 '
 ' DEPENDENCIES
-'   ValidateAndStage, CORE_DatasetCommit
+'   CORE_DatasetDiscard, ValidateAndStage, CORE_DatasetCommit
 '
 ' NOTES
 '   Unchanged signature of the facade register (#39, #114)
@@ -154,6 +155,12 @@ Public Function PREPAY_Import( _
     Const PROC_NAME         As String = "PREPAY_Dataset.PREPAY_Import"
 
     Dim Errors              As Long         'Number of errors of the import
+
+'------------------------------------------------------------------------------
+' INITIALIZE
+'------------------------------------------------------------------------------
+    'Drop the dataset prepared by an earlier validation
+        CORE_DatasetDiscard
 
 '------------------------------------------------------------------------------
 ' VALIDATE INPUTS
@@ -243,7 +250,7 @@ Public Function PREPAY_ValidateImport( _
 '
 ' ERROR POLICY
 '   Raises vbObjectError + 1002 for an argument of the wrong form, before
-'   any validation
+'   any validation; no dataset is then prepared
 '
 ' DEPENDENCIES
 '   ValidateAndStage
@@ -620,8 +627,8 @@ Private Function ValidateAndStage( _
 '   The number of errors
 '
 ' BEHAVIOR
-'   Every argument is checked before the prepared dataset is dropped and
-'   before any data is read
+'   Drops the prepared dataset first, so that an argument error leaves no
+'   dataset to commit, then checks every argument before any data is read
 '
 ' ERROR POLICY
 '   Raises vbObjectError + 1002 for an argument of the wrong form
@@ -647,6 +654,12 @@ Private Function ValidateAndStage( _
     Dim Errors              As Long         'Number of errors of the import
 
 '------------------------------------------------------------------------------
+' INITIALIZE
+'------------------------------------------------------------------------------
+    'Drop the dataset prepared by an earlier validation
+        CORE_DatasetDiscard
+
+'------------------------------------------------------------------------------
 ' VALIDATE INPUTS
 '------------------------------------------------------------------------------
     'Check the three byte arrays
@@ -664,8 +677,6 @@ Private Function ValidateAndStage( _
 '------------------------------------------------------------------------------
 ' VALIDATE IMPORT
 '------------------------------------------------------------------------------
-    'Drop the dataset prepared by an earlier validation
-        CORE_DatasetDiscard
     'Validate the three files, with the control lines when there are any
         If IsEmpty(ControlLines) Then
             Errors = CORE_ReadImport(LoansData, LoansLength, PanelData, PanelLength, RatesData, RatesLength, _

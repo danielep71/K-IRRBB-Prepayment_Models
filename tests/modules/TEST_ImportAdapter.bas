@@ -364,7 +364,8 @@ Private Sub CheckCapacity()
 ' PURPOSE
 '   Checks that an import whose tables end exactly on the last usable row
 '   is accepted, and that one row fewer fails before anything is committed
-'   or written, for an accepted and for a rejected import
+'   or written, for an accepted and for a rejected import. Also checks that
+'   a validation that raises drops the dataset the failure left prepared
 '
 ' WHY THIS EXISTS
 '   A table that would exceed its sheet fails the operation before anything
@@ -386,7 +387,7 @@ Private Sub CheckCapacity()
 '
 ' DEPENDENCIES
 '   ImportVariant, LastWrittenRow, Snapshot, FindingsText, LastLogRow,
-'   WB_ImportSetRowLimit
+'   FacadeError, WB_ImportSetRowLimit
 '
 ' NOTES
 '   The limit stands for the 1,048,576 rows of a sheet, which a test cannot
@@ -448,6 +449,22 @@ Private Sub CheckCapacity()
             InStr(1, Logged(8), "the sheet ends at row " & CStr(Need - 1), vbBinaryCompare) > 0
 
 '------------------------------------------------------------------------------
+' CHECK THE DATASET LEFT PREPARED
+'------------------------------------------------------------------------------
+    'Expect a validation that raises to drop the dataset left prepared
+        mStep = "capacity: dataset left prepared"
+        TEST_Harness.TEST_CheckTrue "one row short leaves a prepared dataset", _
+            Not IsEmpty(PREPAY_StagedResult("counts"))
+        TEST_Harness.TEST_CheckEqual "invalid window raises the argument error", CStr(FacadeError("validate")), _
+            CStr(vbObjectError + 1002)
+        TEST_Harness.TEST_CheckTrue "invalid window drops the prepared dataset", _
+            IsEmpty(PREPAY_StagedResult("counts"))
+    'Expect the commit to find nothing and to keep the accepted dataset
+        TEST_Harness.TEST_CheckEqual "commit after the invalid window is refused", CStr(FacadeError("commit")), _
+            CStr(vbObjectError + 1003)
+        TEST_Harness.TEST_CheckEqual "refused commit keeps the dataset", PREPAY_DatasetRunId(), RunBefore
+
+'------------------------------------------------------------------------------
 ' CHECK AN ACCEPTED IMPORT THAT FITS EXACTLY
 '------------------------------------------------------------------------------
     'Expect the import to be accepted when the last row is exactly enough
@@ -471,6 +488,59 @@ Private Sub CheckCapacity()
         WB_ImportSetRowLimit 0
 
 End Sub
+
+Private Function FacadeError(ByVal Action As String) As Long
+
+'
+'------------------------------------------------------------------------------
+'                       READ THE ERROR OF A FACADE CALL
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the error number that PREPAY_ValidateImport raises for a window
+'   start that is not a month end ("validate"), or that PREPAY_CommitImport
+'   raises ("commit"); 0 when the call raises none
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Bytes(0 To 0)       As Byte         'One byte standing for each file
+    Dim Errors              As Long         'Number of errors of the import
+
+'------------------------------------------------------------------------------
+' INITIALIZE
+'------------------------------------------------------------------------------
+    'Capture the error of the call
+        On Error GoTo ErrorHandler
+
+'------------------------------------------------------------------------------
+' CALL
+'------------------------------------------------------------------------------
+    'Validate with a window start that is not a month end, or commit
+        If Action = "validate" Then
+            Errors = PREPAY_ValidateImport(Bytes, 1, Bytes, 1, Bytes, 1, "2024-01-15", "2024-12-31", "EUR", _
+                Empty)
+        Else
+            PREPAY_CommitImport "STALE-CHECK"
+        End If
+
+'------------------------------------------------------------------------------
+' EXIT PROCEDURE
+'------------------------------------------------------------------------------
+    'Exit before the error handler
+        Exit Function
+
+'------------------------------------------------------------------------------
+' ERROR HANDLER
+'------------------------------------------------------------------------------
+ErrorHandler:
+    'Return the error number
+        FacadeError = Err.Number
+
+End Function
 
 Private Function LastWrittenRow(ByVal Names As Variant) As Long
 
