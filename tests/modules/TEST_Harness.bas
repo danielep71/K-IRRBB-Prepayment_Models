@@ -43,29 +43,115 @@ Private mInjectActive As Boolean
 '------------------------------------------------------------------------------
 
 Private Function CaseIds() As Variant
-    'Every case of the harness, in run order. IDs without a UNIT- prefix are
-    'cases of docs/methodology/TEST_CASES.md.
-    CaseIds = Array("UNIT-HARNESS-01", "RATE-CONV-01", "RATE-CONV-02", "UNIT-RATE-BOUNDS-01", _
-                    "UNIT-CSV-01", "DATA-PARSE-01", "DATA-SHA-01", "DATA-IDENT-01", "DATA-EXPO-01", _
-                    "DATA-RENEG-01", "DATA-EVENT-01", "DATA-INVALID-01", "DATA-PIT-01", "DATA-VALID-01", _
-                    "DATA-RECON-01", "DATA-REJECT-01")
+
+'
+'------------------------------------------------------------------------------
+'                            LIST THE HARNESS CASES
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns every case of the harness, in run order
+'
+' WHY THIS EXISTS
+'   TEST_Run runs and reports the cases in this order; RunCase maps each to
+'   its procedure
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   0-based array of case IDs. IDs without a UNIT- prefix are cases of
+'   docs/methodology/TEST_CASES.md
+'
+' BEHAVIOR
+'   Constant list
+'
+' ERROR POLICY
+'   None
+'
+' DEPENDENCIES
+'   None
+'
+' NOTES
+'   UNIT-CLEAR-01 runs after DATA-REJECT-01 and leaves the outputs cleared
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Return the cases in run order
+        CaseIds = Array("UNIT-HARNESS-01", "RATE-CONV-01", "RATE-CONV-02", "UNIT-RATE-BOUNDS-01", _
+            "UNIT-CSV-01", "DATA-PARSE-01", "DATA-SHA-01", "DATA-IDENT-01", "DATA-EXPO-01", _
+            "DATA-RENEG-01", "DATA-EVENT-01", "DATA-INVALID-01", "DATA-PIT-01", "DATA-VALID-01", _
+            "DATA-RECON-01", "DATA-REJECT-01", "UNIT-CLEAR-01")
+
 End Function
 
 Private Sub RunCase(ByVal CaseId As String)
-    Select Case CaseId
-        Case "UNIT-HARNESS-01": CaseHarness
-        Case "RATE-CONV-01": TEST_Rates.TEST_RateConv01
-        Case "RATE-CONV-02": TEST_Rates.TEST_RateConv02
-        Case "UNIT-RATE-BOUNDS-01": TEST_Rates.TEST_RateBounds01
-        Case "UNIT-CSV-01": TEST_Data.TEST_UnitCsv01
-        Case "DATA-PARSE-01": TEST_Data.TEST_DataParse01
-        Case "DATA-SHA-01": TEST_Data.TEST_DataSha01
-        Case "DATA-IDENT-01", "DATA-EXPO-01", "DATA-RENEG-01", "DATA-EVENT-01", "DATA-INVALID-01", _
-             "DATA-PIT-01", "DATA-VALID-01", "DATA-RECON-01"
-            TEST_Import.TEST_ImportCase CaseId
-        Case "DATA-REJECT-01": TEST_ImportAdapter.TEST_DataReject01
-        Case Else: Err.Raise vbObjectError + 1, "TEST_Harness", "Case not in the registry: " & CaseId
-    End Select
+
+'
+'------------------------------------------------------------------------------
+'                                 RUN ONE CASE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Runs the procedure of one case
+'
+' WHY THIS EXISTS
+'   The registry of the harness: one case ID, one procedure
+'
+' INPUTS
+'   CaseId
+'     A case ID of CaseIds
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   Calls the procedure of the case; its checks report through TEST_Check*
+'
+' ERROR POLICY
+'   Raises vbObjectError + 1 for an ID not in the registry; an error of the
+'   case procedure propagates
+'
+' DEPENDENCIES
+'   TEST_Rates, TEST_Data, TEST_Import, TEST_ImportAdapter, CaseHarness
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "TEST_Harness.RunCase"
+
+'------------------------------------------------------------------------------
+' RUN CASE
+'------------------------------------------------------------------------------
+    'Call the procedure of the case
+        Select Case CaseId
+            Case "UNIT-HARNESS-01": CaseHarness
+            Case "RATE-CONV-01": TEST_Rates.TEST_RateConv01
+            Case "RATE-CONV-02": TEST_Rates.TEST_RateConv02
+            Case "UNIT-RATE-BOUNDS-01": TEST_Rates.TEST_RateBounds01
+            Case "UNIT-CSV-01": TEST_Data.TEST_UnitCsv01
+            Case "DATA-PARSE-01": TEST_Data.TEST_DataParse01
+            Case "DATA-SHA-01": TEST_Data.TEST_DataSha01
+            Case "DATA-IDENT-01", "DATA-EXPO-01", "DATA-RENEG-01", "DATA-EVENT-01", "DATA-INVALID-01", _
+                "DATA-PIT-01", "DATA-VALID-01", "DATA-RECON-01"
+                TEST_Import.TEST_ImportCase CaseId
+            Case "DATA-REJECT-01": TEST_ImportAdapter.TEST_DataReject01
+            Case "UNIT-CLEAR-01": TEST_ImportAdapter.TEST_UnitClear01
+            Case Else
+                Err.Raise vbObjectError + 1, "TEST_Harness", _
+                    "Case not in the registry: " & CaseId
+        End Select
+
 End Sub
 
 '------------------------------------------------------------------------------

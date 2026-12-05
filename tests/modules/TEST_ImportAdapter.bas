@@ -10,11 +10,13 @@ Option Private Module
 ' PURPOSE
 '   DATA-REJECT-01 in the test build: the import adapter WB_Import, driven
 '   through WB_ImportBytes with the committed fixtures (no file is read,
-'   W10)
+'   W10). UNIT-CLEAR-01: the clear adapter WB_ClearOutputs, driven through
+'   WB_ClearOutputsSilent after the same accepted import
 '
 ' WHY THIS EXISTS
 '   The all-or-nothing import holds only if the adapter, not just the core,
-'   leaves the accepted dataset and its areas unchanged
+'   leaves the accepted dataset and its areas unchanged; the clear must
+'   keep them too
 '
 ' INPUTS
 '   None at module level
@@ -34,20 +36,25 @@ Option Private Module
 '     - at the capacity boundary, an import whose tables fit exactly is
 '       accepted, and one row fewer fails before anything is committed or
 '       written, for an accepted and for a rejected import
+'   UNIT-CLEAR-01 checks what a clear empties and keeps, its statuses, run
+'   IDs and Log rows, a clear with a missing name and a clear that fails
+'   while clearing
 '
 ' ERROR POLICY
 '   A VBA error in a check is raised as vbObjectError + 6 after the inputs,
-'   the removed name and the row limit are restored
+'   the removed or moved name, the row limit and the Parameters marker are
+'   restored
 '
 ' DEPENDENCIES
 '   TEST_Import, TEST_Harness, TEST_Expected, TEST_Fixtures,
-'   WB_ImportAdapter, PREPAY_Dataset, CORE_Csv, CORE_Parse
+'   WB_ImportAdapter, WB_ClearAdapter, WB_Common, PREPAY_Dataset, CORE_Csv,
+'   CORE_Parse
 '
 ' NOTES
 '   State: sets the run settings and Controls_Totals of the test build for
 '   the run and restores them on every exit path, with any name it removed
 '   and the row limit of the capacity check. The Import, Findings,
-'   Reconciliation and Log areas keep what the last import wrote
+'   Reconciliation and Log areas keep what the last import or clear wrote
 '
 ' UPDATED
 '   2026-12-05
@@ -58,6 +65,7 @@ Option Private Module
 '------------------------------------------------------------------------------
     Private Const CASE_ID       As String = "DATA-REJECT-01"        'Case of the register
     Private Const SEP           As String = "; "                    'Row separator of table text
+    Private Const RUN_STAMP     As Long = 21                        'Length of CLEAR-yyyymmdd-hhnnss
     Private Const SOURCE        As String = "TEST_ImportAdapter"    'Error source
 
 '------------------------------------------------------------------------------
@@ -66,12 +74,13 @@ Option Private Module
     Private mStep               As String       'Step running, named in an error message
     Private mRemovedName        As String       'Name removed by a check, "" when none
     Private mRemovedRefersTo    As String       'Its RefersTo, to put it back
+    Private mMarkedParameters   As Boolean      'True while Parameters_Sets holds a marker
 
 
 '
 '------------------------------------------------------------------------------
 '
-'                                  ENTRY POINT
+'                                 ENTRY POINTS
 '
 '------------------------------------------------------------------------------
 '
@@ -154,6 +163,106 @@ SafeExit:
     'Restore the row limit, any removed name and the inputs
         On Error GoTo 0
         WB_ImportSetRowLimit 0
+        RestoreName
+        RestoreInputs Saved
+    'Report a failed step
+        If Len(Failure) > 0 Then
+            Err.Raise vbObjectError + 6, SOURCE, _
+                Failure
+        End If
+        Exit Sub
+
+'------------------------------------------------------------------------------
+' ERROR HANDLER
+'------------------------------------------------------------------------------
+ErrorHandler:
+    'Keep the error with its step, then restore
+        Failure = "VBA error " & Err.Number & " at " & mStep & ": " & Err.Description
+        Resume SafeExit
+
+End Sub
+
+Public Sub TEST_UnitClear01()
+
+'
+'------------------------------------------------------------------------------
+'                       UNIT-CLEAR-01: CLEAR THE OUTPUTS
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Checks WB_ClearOutputs through WB_ClearOutputsSilent after an accepted
+'   import: what it clears, what it keeps, its statuses, its run ID and its
+'   Log rows, a missing name and a failure while clearing
+'
+' WHY THIS EXISTS
+'   The clear must empty every result area and Findings and mark them
+'   STALE, and keep Import, Reconciliation, Parameters, the accepted
+'   dataset and the Log (workbook contract, operations; W14)
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   Sets the inputs of DATA-REJECT-01, imports its accepted variant, then
+'   runs CheckClear, CheckClearNames and CheckClearFailure
+'
+' ERROR POLICY
+'   A VBA error in a check is raised as vbObjectError + 6 after the inputs,
+'   any moved name and the Parameters marker are restored
+'
+' DEPENDENCIES
+'   CheckClear, CheckClearNames, CheckClearFailure, SaveInputs, SetInputs,
+'   RestoreInputs, RestoreName, ReleaseClearState
+'
+' NOTES
+'   Leaves the result areas and Findings cleared
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "TEST_ImportAdapter.TEST_UnitClear01"
+
+    Dim Saved               As Variant      'Inputs saved before the run
+    Dim Failure             As String       'Error of a check, "" when none
+
+'------------------------------------------------------------------------------
+' INITIALIZE
+'------------------------------------------------------------------------------
+    'Save the inputs before changing them
+        mStep = "clear: saving the inputs"
+        Saved = SaveInputs()
+
+'------------------------------------------------------------------------------
+' ENABLE RESTORE
+'------------------------------------------------------------------------------
+    'Restore on every exit path from here
+        On Error GoTo ErrorHandler
+
+'------------------------------------------------------------------------------
+' RUN CHECKS
+'------------------------------------------------------------------------------
+    'Import the accepted variant
+        mStep = "clear: accepted import"
+        SetInputs
+        TEST_Harness.TEST_CheckEqual "clear: accepted import", CStr(ImportVariant("accepted")), "0"
+    'Check the clear, a missing name and a failure while clearing
+        CheckClear
+        CheckClearNames
+        CheckClearFailure
+
+'------------------------------------------------------------------------------
+' EXIT PROCEDURE
+'------------------------------------------------------------------------------
+SafeExit:
+    'Restore the marker, any moved name and the inputs
+        On Error GoTo 0
+        ReleaseClearState
         RestoreName
         RestoreInputs Saved
     'Report a failed step
@@ -261,6 +370,464 @@ Private Sub CheckAccepted()
     TEST_Harness.TEST_CheckEqual "Findings_Summary", TableText("Findings_Summary", ":", False), _
         "W02:WARNING:1; W04:WARNING:2"
 End Sub
+
+'
+'------------------------------------------------------------------------------
+'
+'                                    CLEAR
+'
+'------------------------------------------------------------------------------
+'
+
+Private Sub CheckClear()
+
+'
+'------------------------------------------------------------------------------
+'                    CHECK WHAT THE CLEAR CHANGES AND KEEPS
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Checks a successful clear, then clears started in the same second
+'
+' WHY THIS EXISTS
+'   The clear empties every result table and Findings, marks them STALE,
+'   describes itself in the Run cells and appends one Log row; Import,
+'   Reconciliation, Parameters, the dataset and the earlier Log rows stay
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   Writes a marker row in every result table and in Parameters_Sets,
+'   clears, then reads every area back. Then clears again, up to five
+'   times, until a clear starts in the same second as the one before: its
+'   run ID must carry the -n suffix of W13, and every clear must add one
+'   Log row
+'
+' ERROR POLICY
+'   A VBA error propagates; TEST_UnitClear01 restores the state
+'
+' DEPENDENCIES
+'   WB_ClearOutputsSilent, SeedMarkers, BodyCount, LogCount, LastLogRow,
+'   Snapshot, StatusPrefix
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "TEST_ImportAdapter.CheckClear"
+
+    Dim Before              As String       'Dataset and areas before the clear
+    Dim Rows                As Long         'Log rows before the clear
+    Dim RunId               As String       'Run ID of the clear
+    Dim Previous            As String       'Run ID of the clear before
+    Dim Repeated            As String       'Run ID of a repeated clear
+    Dim Clears              As Long         'Number of repeated clears
+    Dim Table               As Variant      'A table that must be empty
+    Dim Sheet               As Variant      'A sheet that must be STALE
+    Dim Logged              As Variant      'Last Log row
+
+'------------------------------------------------------------------------------
+' CLEAR
+'------------------------------------------------------------------------------
+    'Fill every result table and Parameters, then clear
+        mStep = "clear: clearing"
+        SeedMarkers
+        TEST_Harness.TEST_CheckTrue "clear: findings before the clear", BodyCount("Findings_Rows") > 0
+        Before = Snapshot()
+        Rows = LogCount()
+        TEST_Harness.TEST_CheckEqual "clear: cleared", CStr(WB_ClearOutputsSilent()), "0"
+        RunId = NamedText("Run_ID")
+
+'------------------------------------------------------------------------------
+' CHECK CLEARED AREAS
+'------------------------------------------------------------------------------
+    'Expect every result table and both Findings tables empty
+        mStep = "clear: cleared areas"
+        For Each Table In ClearedTables()
+            TEST_Harness.TEST_CheckEqual "clear: " & Table & " empty", CStr(BodyCount(CStr(Table))), "0"
+        Next Table
+    'Expect Findings and every result sheet STALE under the clear
+        For Each Sheet In Array("Findings", "Calibration", "Backtest", "CashFlows", "EVE", "Gap", "Measures")
+            TEST_Harness.TEST_CheckEqual "clear: " & Sheet & "_Status", _
+                Left$(NamedText(Sheet & "_Status"), Len(StatusPrefix("STALE", RunId))), StatusPrefix("STALE", RunId)
+        Next Sheet
+
+'------------------------------------------------------------------------------
+' CHECK RUN AND KEPT AREAS
+'------------------------------------------------------------------------------
+    'Expect the Run cells to describe the clear
+        mStep = "clear: run and kept areas"
+        TEST_Harness.TEST_CheckTrue "clear: run ID form", RunId Like "CLEAR-########-######*"
+        TEST_Harness.TEST_CheckEqual "clear: Run_Status", _
+            Left$(NamedText("Run_Status"), Len(StatusPrefix("CURRENT", RunId))), StatusPrefix("CURRENT", RunId)
+        TEST_Harness.TEST_CheckEqual "clear: Run_Operation", NamedText("Run_Operation"), "CLEAR"
+    'Expect the dataset, Import, Reconciliation and Parameters unchanged
+        TEST_Harness.TEST_CheckEqual "clear: keeps the dataset and its areas", Snapshot(), Before
+        TEST_Harness.TEST_CheckEqual "clear: keeps Parameters", CStr(BodyCount("Parameters_Sets")), "1"
+    'Expect one Log row for the clear
+        Logged = LastLogRow()
+        TEST_Harness.TEST_CheckEqual "clear: one Log row", CStr(LogCount()), CStr(Rows + 1)
+        TEST_Harness.TEST_CheckEqual "clear: Log row", Logged(1) & ":" & Logged(2) & ":" & Logged(5) & ":" & _
+            Logged(7) & ":" & Logged(8), RunId & ":CLEAR:CLEARED:Y:"
+
+'------------------------------------------------------------------------------
+' CHECK A CLEAR IN THE SAME SECOND
+'------------------------------------------------------------------------------
+    'Clear again until a clear starts in the same second as the one before
+        mStep = "clear: same second"
+        Repeated = RunId
+        Do
+            Previous = Repeated
+            TEST_Harness.TEST_CheckEqual "clear: repeated clear", CStr(WB_ClearOutputsSilent()), "0"
+            Repeated = NamedText("Run_ID")
+            Clears = Clears + 1
+        Loop Until Left$(Repeated, RUN_STAMP) = Left$(Previous, RUN_STAMP) Or Clears = 5
+    'Expect the -n suffix of W13 and one Log row per clear
+        TEST_Harness.TEST_CheckTrue "clear: a clear in the same second", _
+            Left$(Repeated, RUN_STAMP) = Left$(Previous, RUN_STAMP)
+        TEST_Harness.TEST_CheckTrue "clear: suffix of a repeated run ID", _
+            Repeated <> Previous And Repeated Like Left$(Previous, RUN_STAMP) & "-#*"
+        TEST_Harness.TEST_CheckEqual "clear: one Log row per clear", CStr(LogCount()), CStr(Rows + 1 + Clears)
+
+End Sub
+
+Private Sub CheckClearNames()
+
+'
+'------------------------------------------------------------------------------
+'                      CHECK A CLEAR WITH A MISSING NAME
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Checks that a clear with a missing name fails before it writes or logs
+'   anything
+'
+' WHY THIS EXISTS
+'   The clear checks every name it uses before it writes (workbook
+'   contract, defined names)
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   Removes Gap_Table, clears, then puts the name back
+'
+' ERROR POLICY
+'   A VBA error propagates; TEST_UnitClear01 restores the name
+'
+' DEPENDENCIES
+'   WB_ClearOutputsSilent, RemoveName, RestoreName, SeedMarkers, BodyCount,
+'   LogCount
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "TEST_ImportAdapter.CheckClearNames"
+
+    Dim Rows                As Long         'Log rows before the clear
+    Dim RunBefore           As String       'Run ID before the clear
+
+'------------------------------------------------------------------------------
+' CHECK
+'------------------------------------------------------------------------------
+    'Expect a failure that writes and logs nothing
+        mStep = "clear: missing name"
+        SeedMarkers
+        Rows = LogCount()
+        RunBefore = NamedText("Run_ID")
+        RemoveName "Gap_Table"
+        TEST_Harness.TEST_CheckEqual "clear: missing name fails", CStr(WB_ClearOutputsSilent()), "-1"
+        RestoreName
+        TEST_Harness.TEST_CheckEqual "clear: missing name keeps the tables", CStr(BodyCount("Calibration_Optimiser")), "1"
+        TEST_Harness.TEST_CheckEqual "clear: missing name keeps Run_ID", NamedText("Run_ID"), RunBefore
+        TEST_Harness.TEST_CheckEqual "clear: missing name logs nothing", CStr(LogCount()), CStr(Rows)
+
+End Sub
+
+Private Sub CheckClearFailure()
+
+'
+'------------------------------------------------------------------------------
+'                   CHECK A CLEAR THAT FAILS WHILE CLEARING
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Checks that a clear that fails after it has started marks the areas and
+'   the run FAILED, logs the failure and keeps the dataset areas
+'
+' WHY THIS EXISTS
+'   A failed clear may have cleared some tables; no area it may have
+'   changed may stay STALE or CURRENT (status and staleness)
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   Widens Gap_Table to two header cells, on its own sheet, so that
+'   reading its header raises after the earlier tables are cleared; then
+'   puts the name back, and a clear after that must succeed
+'
+' ERROR POLICY
+'   A VBA error propagates; TEST_UnitClear01 puts the name back
+'
+' DEPENDENCIES
+'   WB_ClearOutputsSilent, SeedMarkers, Snapshot, LastLogRow, StatusPrefix,
+'   RemoveName, RestoreName, ReleaseClearState
+'
+' NOTES
+'   A protected sheet would be the natural failure in Excel, but LibreOffice
+'   lets a macro write to it; a widened name fails in both
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "TEST_ImportAdapter.CheckClearFailure"
+
+    Dim Before              As String       'Dataset and areas before the clear
+    Dim Header              As Range        'Header cell of Gap_Table
+    Dim RunId               As String       'Run ID of the failed clear
+    Dim State               As Variant      'A status that must be FAILED
+    Dim Logged              As Variant      'Last Log row
+
+'------------------------------------------------------------------------------
+' CLEAR
+'------------------------------------------------------------------------------
+    'Widen Gap_Table to two header cells, then clear
+        mStep = "clear: failure while clearing"
+        SeedMarkers
+        Before = Snapshot()
+        Set Header = NamedRange("Gap_Table")
+        RemoveName "Gap_Table"
+        ThisWorkbook.Names.Add Name:="Gap_Table", RefersTo:="='" & Header.Worksheet.Name & "'!" & _
+            Header.Resize(1, 2).Address
+        TEST_Harness.TEST_CheckEqual "clear: widened table fails", CStr(WB_ClearOutputsSilent()), "-1"
+        RunId = NamedText("Run_ID")
+        RestoreName
+
+'------------------------------------------------------------------------------
+' CHECK
+'------------------------------------------------------------------------------
+    'Expect the run, Findings and every result sheet FAILED
+        TEST_Harness.TEST_CheckTrue "clear: failed run ID", RunId Like "CLEAR-########-######*"
+        For Each State In Array("Run", "Findings", "Calibration", "Backtest", "CashFlows", "EVE", "Gap", "Measures")
+            TEST_Harness.TEST_CheckEqual "clear: failed " & State & "_Status", _
+                Left$(NamedText(State & "_Status"), Len(StatusPrefix("FAILED", RunId))), StatusPrefix("FAILED", RunId)
+        Next State
+    'Expect the dataset areas unchanged and the failure logged
+        TEST_Harness.TEST_CheckEqual "clear: failure keeps the dataset and its areas", Snapshot(), Before
+        Logged = LastLogRow()
+        TEST_Harness.TEST_CheckEqual "clear: failure Log row", Logged(1) & ":" & Logged(2) & ":" & Logged(5) & ":" & _
+            Logged(7), RunId & ":CLEAR:FAILED:Y"
+        TEST_Harness.TEST_CheckTrue "clear: failure Log names the stage", _
+            InStr(1, Logged(8), " in clear: ", vbBinaryCompare) > 0
+    'Expect a clear to succeed once the name is back
+        ReleaseClearState
+        TEST_Harness.TEST_CheckEqual "clear: clear after the failure", CStr(WB_ClearOutputsSilent()), "0"
+
+End Sub
+
+Private Function ClearedTables() As Variant
+
+'
+'------------------------------------------------------------------------------
+'                       LIST THE TABLES A CLEAR EMPTIES
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns every result table and both Findings tables
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Return the tables, listed apart from the adapter
+        ClearedTables = Array("Calibration_Optimiser", "Calibration_Buckets", "Calibration_Residuals", _
+            "Backtest_Scores", "Backtest_Outcome", "CashFlows_Table", "EVE_Scenarios", "EVE_Summary", _
+            "Gap_Table", "Measures_Table", "Findings_Rows", "Findings_Summary")
+
+End Function
+
+Private Sub SeedMarkers()
+
+'
+'------------------------------------------------------------------------------
+'                         WRITE ONE ROW IN EACH TABLE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Writes a marker in the first body cell of every result table and of
+'   Parameters_Sets
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Table               As Variant      'A table to mark
+
+'------------------------------------------------------------------------------
+' WRITE
+'------------------------------------------------------------------------------
+    'Mark every result table
+        For Each Table In ClearedTables()
+            If Left$(CStr(Table), 9) <> "Findings_" Then SetText NamedRange(CStr(Table)).Offset(1, 0), "marker"
+        Next Table
+    'Mark Parameters_Sets, which the clear must keep
+        SetText NamedRange("Parameters_Sets").Offset(1, 0), "marker"
+        mMarkedParameters = True
+
+End Sub
+
+Private Sub ReleaseClearState()
+
+'
+'------------------------------------------------------------------------------
+'                      CLEAR THE EDGE CELL AND THE MARKER
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Clears the Parameters_Sets marker
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' RELEASE
+'------------------------------------------------------------------------------
+    'Clear the Parameters marker
+        If mMarkedParameters Then
+            NamedRange("Parameters_Sets").Offset(1, 0).ClearContents
+            mMarkedParameters = False
+        End If
+
+End Sub
+
+Private Function BodyCount(ByVal Name As String) As Long
+
+'
+'------------------------------------------------------------------------------
+'                         COUNT THE FILLED BODY CELLS
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the number of cells with a value below the header of a table
+'
+' WHY THIS EXISTS
+'   The clear checks read the tables without WB_Common, so that a fault in
+'   its LastRow cannot hide a table left filled
+'
+' INPUTS
+'   Name
+'     Table anchor name
+'
+' RETURNS
+'   The count of non-empty cells from the row below the header to the
+'   bottom of the used range, across the header width
+'
+' BEHAVIOR
+'   One read of the block
+'
+' ERROR POLICY
+'   A missing name raises the Excel error
+'
+' DEPENDENCIES
+'   TableWidth
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "TEST_ImportAdapter.BodyCount"
+
+    Dim Header              As Range        'Header cell of the table
+    Dim Bottom              As Long         'Last row of the used range
+    Dim Block               As Variant      'Values below the header
+    Dim Value               As Variant      'A value of Block
+
+'------------------------------------------------------------------------------
+' COUNT
+'------------------------------------------------------------------------------
+    'Read the block between the header and the bottom of the used range
+        Set Header = ThisWorkbook.Names(Name).RefersToRange
+        With Header.Worksheet.UsedRange
+            Bottom = .Row + .Rows.Count - 1
+        End With
+        If Bottom <= Header.Row Then Exit Function
+        Block = Header.Offset(1, 0).Resize(Bottom - Header.Row, TableWidth(Header)).Value
+    'Count the cells with a value
+        If Not IsArray(Block) Then
+            If Not IsEmpty(Block) Then BodyCount = 1
+            Exit Function
+        End If
+        For Each Value In Block
+            If Not IsEmpty(Value) Then BodyCount = BodyCount + 1
+        Next Value
+
+End Function
+
+Private Function LogCount() As Long
+
+'
+'------------------------------------------------------------------------------
+'                              COUNT THE LOG ROWS
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the number of Log_Runs rows with a run ID
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Header              As Range        'Header cell of Log_Runs
+    Dim RowIndex            As Long         'Row below the header
+
+'------------------------------------------------------------------------------
+' COUNT
+'------------------------------------------------------------------------------
+    'Count down to the first empty run ID
+        Set Header = ThisWorkbook.Names("Log_Runs").RefersToRange
+        RowIndex = 1
+        Do While Len(CStr(Header.Offset(RowIndex, 0).Value)) > 0
+            LogCount = LogCount + 1
+            RowIndex = RowIndex + 1
+        Loop
+
+End Function
 
 '
 '------------------------------------------------------------------------------
@@ -853,48 +1420,11 @@ Private Function StatusPrefix(ByVal State As String, ByVal RunId As String) As S
     StatusPrefix = State & ": " & RunId & ", "
 End Function
 
-Private Function NamedRange(ByVal Name As String) As Range
-    Set NamedRange = ThisWorkbook.Names(Name).RefersToRange
-End Function
-
-Private Function NamedText(ByVal Name As String) As String
-    NamedText = CStr(NamedRange(Name).Value)
-End Function
-
-Private Sub SetText(ByVal Cell As Range, ByVal Text As String)
-    Cell.NumberFormat = "@"
-    Cell.Value = Text
-End Sub
-
 Private Sub ClearBody(ByVal Header As Range, ByVal Width As Long)
     Dim Last As Long
     Last = LastRow(Header, Width)
     If Last > Header.Row Then Header.Offset(1, 0).Resize(Last - Header.Row, Width).ClearContents
 End Sub
-
-Private Function LastRow(ByVal Header As Range, ByVal Width As Long) As Long
-    'The last row with a value in the columns of the table, at least the
-    'header row: one read of the block between the header and the bottom
-    'of the used range.
-    Dim Used As Range, Bottom As Long, Block As Variant, I As Long, J As Long
-    LastRow = Header.Row
-    Set Used = Header.Worksheet.UsedRange
-    Bottom = Used.Row + Used.Rows.Count - 1
-    If Bottom <= Header.Row Then Exit Function
-    Block = Header.Offset(1, 0).Resize(Bottom - Header.Row, Width).Value
-    If Not IsArray(Block) Then
-        If Not IsEmpty(Block) Then LastRow = Header.Row + 1
-        Exit Function
-    End If
-    For I = UBound(Block, 1) To 1 Step -1
-        For J = 1 To Width
-            If Not IsEmpty(Block(I, J)) Then
-                LastRow = Header.Row + I
-                Exit Function
-            End If
-        Next J
-    Next I
-End Function
 
 Private Function MaxOf(ByVal A As Long, ByVal B As Long) As Long
     If A > B Then MaxOf = A Else MaxOf = B

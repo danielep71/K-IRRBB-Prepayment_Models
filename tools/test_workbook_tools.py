@@ -269,5 +269,44 @@ class PreparedDatasetDiscard(unittest.TestCase):
             self.assertLess(code.index('CORE_DatasetDiscard'), code.index(first_check), signature)
 
 
+
+class ClearAdapterTables(unittest.TestCase):
+    """The clear empties every table of the result sheets and Findings, and names each."""
+
+    RESULT_SHEETS = ('Calibration', 'Backtest', 'CashFlows', 'EVE', 'Gap', 'Measures')
+    CLEAR = (ROOT / 'src/workbook/WB_ClearAdapter.bas').read_text(encoding='ascii')
+    COMMON = (ROOT / 'src/workbook/WB_Common.bas').read_text(encoding='ascii')
+
+    @staticmethod
+    def quoted(source: str, signature: str) -> list[str]:
+        start = source.index(signature)
+        body = source[start:source.index('\nEnd ', start)]
+        code = '\n'.join(line for line in body.splitlines() if not line.lstrip().startswith("'"))
+        return re.findall(r'"([^"]+)"', code)
+
+    def layout_tables(self) -> list[str]:
+        by_tab = {sheet.tab: sheet for sheet in layout.SHEETS}
+        return [table.name for tab in self.RESULT_SHEETS for table in by_tab[tab].tables]
+
+    def test_result_sheets_match_the_contract(self) -> None:
+        self.assertEqual(self.quoted(self.COMMON, 'Public Function ResultSheets()'), list(self.RESULT_SHEETS))
+
+    def test_clear_lists_every_result_table(self) -> None:
+        self.assertEqual(self.quoted(self.CLEAR, 'Private Function ResultTables()'), self.layout_tables())
+
+    def test_clear_checks_every_name_it_writes(self) -> None:
+        names = ' '.join(self.quoted(self.CLEAR, 'Private Sub CheckNames()')).split()
+        for name in self.layout_tables() + ['Findings_Rows', 'Findings_Summary', 'Findings_Status', 'Log_Runs',
+                                            *layout.RUN_NAMES, 'Build_Commit']:
+            self.assertIn(name, names)
+        for tab in self.RESULT_SHEETS:
+            self.assertIn(f'{tab}_Status', names)
+
+    def test_clear_keeps_the_dataset_and_append_only_areas(self) -> None:
+        code = '\n'.join(line for line in self.CLEAR.splitlines() if not line.lstrip().startswith("'"))
+        for kept in ('Import_', 'Reconciliation_', 'Parameters_', 'PREPAY_'):
+            self.assertNotIn(kept, code)
+
+
 if __name__ == '__main__':
     unittest.main()

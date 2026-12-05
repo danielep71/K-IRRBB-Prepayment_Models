@@ -54,7 +54,7 @@ Option Explicit
 '   the FAILED outcome, or by WB_Import in a message box
 '
 ' DEPENDENCIES
-'   PREPAY_Dataset; the defined names of the workbook contract
+'   PREPAY_Dataset; WB_Common; the defined names of the workbook contract
 '
 ' NOTES
 '   File access (W10): only WB_Import reads files, the three files the user
@@ -76,7 +76,6 @@ Option Explicit
 '------------------------------------------------------------------------------
     Private Const OPERATION         As String = "IMPORT"            'Operation name of the Log
     Private Const MAX_FINDING_ROWS  As Long = 100000                'Findings_Rows limit (W4)
-    Private Const XL_MANUAL         As Long = -4135                 'xlCalculationManual
     Private Const SOURCE            As String = "WB_ImportAdapter"  'Error source
 
     'Error numbers
@@ -454,7 +453,7 @@ Public Function WB_ImportBytes( _
     'Check every name before anything else
         Stage = "names"
         CheckNames
-        RunId = NewRunId(Started)
+        RunId = NewRunId(OPERATION, Started)
     'Read the run settings and require the attestation
         Stage = "settings"
         Set Settings = ReadSettings()
@@ -524,8 +523,8 @@ Public Function WB_ImportBytes( _
 '------------------------------------------------------------------------------
     'Mark Findings current, every result stale and the run
         SetStatus "Findings", "CURRENT", RunId, Started
-        MarkResultsStale RunId, Started
-        SetRun IIf(Errors = 0, "CURRENT", "FAILED"), RunId, Started
+        MarkResults "STALE", RunId, Started
+        SetRun OPERATION, IIf(Errors = 0, "CURRENT", "FAILED"), RunId, Started
 
 '------------------------------------------------------------------------------
 ' EXIT PROCEDURE
@@ -533,7 +532,7 @@ Public Function WB_ImportBytes( _
 Finish:
     'Restore Excel and log the run, except after a names failure
         Restored = RestoreState(State)
-        If Stage <> "names" Then mLogError = AppendLog(RunId, Started, Outcome, Restored, FirstError)
+        If Stage <> "names" Then mLogError = AppendLog(OPERATION, RunId, Started, Outcome, Restored, FirstError)
     'Return the number of errors
         WB_ImportBytes = Errors
         Exit Function
@@ -600,20 +599,6 @@ End Function
 Private Function SettingCodes() As Variant
     SettingCodes = Array("data_window_start", "data_window_end", "segment_list", "currency_allowlist", _
                          "refi_curve_series", "timely_reporting_attested")
-End Function
-
-Private Function CellText(ByVal Cell As Range, ByVal MarkNonText As Boolean) As String
-    Dim V As Variant
-    V = Cell.Value
-    If IsEmpty(V) Then
-        CellText = ""
-    ElseIf VarType(V) = vbString Then
-        CellText = V
-    ElseIf MarkNonText Then
-        CellText = "?"
-    Else
-        CellText = CStr(V)
-    End If
 End Function
 
 Private Function Attested() As Boolean
@@ -1042,42 +1027,6 @@ Private Sub AddItem(ByRef Out() As Variant, ByRef N As Long, ByVal Item As Strin
     Out(N, 2) = Value
 End Sub
 
-Private Sub WriteTable(ByVal Name As String, ByVal Data As Variant)
-    'Replace the rows under the header of table Name with Data, a 1-based
-    '(n x width) array or Empty, written as text.
-    Dim Header As Range, Width As Long, Last As Long, Body As Range
-    Set Header = NamedRange(Name)
-    Width = HeaderWidth(Header)
-    Last = LastRow(Header, Width)
-    If Last > Header.Row Then Header.Offset(1, 0).Resize(Last - Header.Row, Width).ClearContents
-    If IsEmpty(Data) Then Exit Sub
-    If UBound(Data, 2) <> Width Then
-        Err.Raise vbObjectError + ERR_SETUP, SOURCE, Name & " has " & Width & " columns, not " & UBound(Data, 2)
-    End If
-    Set Body = Header.Offset(1, 0).Resize(UBound(Data, 1), Width)
-    Body.NumberFormat = "@"
-    Body.Value = Data
-End Sub
-
-Private Sub MarkResultsStale(ByVal RunId As String, ByVal Started As Date)
-    Dim Sheet As Variant
-    For Each Sheet In Array("Calibration", "Backtest", "CashFlows", "EVE", "Gap", "Measures")
-        SetStatus CStr(Sheet), "STALE", RunId, Started
-    Next Sheet
-End Sub
-
-Private Sub SetStatus(ByVal Sheet As String, ByVal State As String, ByVal RunId As String, ByVal Started As Date)
-    SetText NamedRange(Sheet & "_Status"), StatusText(State, RunId, Started)
-End Sub
-
-Private Sub SetRun(ByVal State As String, ByVal RunId As String, ByVal Started As Date)
-    SetText NamedRange("Run_Status"), StatusText(State, RunId, Started)
-    SetText NamedRange("Run_ID"), RunId
-    SetText NamedRange("Run_Operation"), OPERATION
-    SetText NamedRange("Run_Timestamp"), Stamp(Started)
-    SetText NamedRange("Run_Commit"), NamedText("Build_Commit")
-End Sub
-
 Private Sub RecordFailure(ByVal RunId As String, ByVal Started As Date, ByVal ClearFindings As Boolean)
 
 '
@@ -1114,7 +1063,7 @@ Private Sub RecordFailure(ByVal RunId As String, ByVal Started As Date, ByVal Cl
 '   Best-effort: a second error leaves the remaining steps undone
 '
 ' DEPENDENCIES
-'   WriteTable, SetStatus, MarkResultsStale, SetRun, PREPAY_DatasetRunId
+'   WriteTable, SetStatus, MarkResults, SetRun, PREPAY_DatasetRunId
 '
 ' NOTES
 '   None
@@ -1144,89 +1093,15 @@ Private Sub RecordFailure(ByVal RunId As String, ByVal Started As Date, ByVal Cl
             SetStatus "Reconciliation", "FAILED", RunId, Started
         End If
     'Mark every result stale and the run failed
-        MarkResultsStale RunId, Started
-        SetRun "FAILED", RunId, Started
+        MarkResults "STALE", RunId, Started
+        SetRun OPERATION, "FAILED", RunId, Started
 
 End Sub
 
-Private Function AppendLog(ByVal RunId As String, ByVal Started As Date, ByVal Outcome As String, _
-                           ByVal Restored As Boolean, ByVal FirstError As String) As String
-    'One Log_Runs row per operation; never edits an earlier row. Returns ""
-    'or the error that stopped the write, reported apart from the outcome.
-    Dim Header As Range, Values(1 To 1, 1 To 8) As Variant, Target As Range
-    On Error GoTo Unwritten
-    Set Header = NamedRange("Log_Runs")
-    Values(1, 1) = RunId
-    Values(1, 2) = OPERATION
-    Values(1, 3) = Stamp(Started)
-    Values(1, 4) = Stamp(Now)
-    Values(1, 5) = Outcome
-    Values(1, 6) = ""
-    Values(1, 7) = IIf(Restored, "Y", "N")
-    Values(1, 8) = FirstError
-    Set Target = Header.Offset(LastRow(Header, 8) - Header.Row + 1, 0).Resize(1, 8)
-    Target.NumberFormat = "@"
-    Target.Value = Values
-    Exit Function
-Unwritten:
-    AppendLog = "VBA error " & Err.Number & ": " & Err.Description
-End Function
-
 '
 '------------------------------------------------------------------------------
 '
-'                     RUN IDS, STATUS TEXT AND TIME STAMPS
-'
-'------------------------------------------------------------------------------
-'
-
-Private Function NewRunId(ByVal Started As Date) As String
-    'IMPORT-yyyymmdd-hhnnss in host local time; -2, -3, ... when the Log
-    'already has that ID (W13).
-    Dim Prefix As String, Header As Range, Last As Long, Ids As Collection, I As Long, N As Long, Id As String
-    Prefix = OPERATION & "-" & Replace(Stamp(Started), "-", "")
-    Prefix = Replace(Replace(Prefix, " ", "-"), ":", "")
-    Set Header = NamedRange("Log_Runs")
-    Last = LastRow(Header, 8)
-    Set Ids = New Collection
-    On Error Resume Next
-    For I = Header.Row + 1 To Last
-        Id = CStr(Header.Worksheet.Cells(I, Header.Column).Value)
-        If Left$(Id, Len(Prefix)) = Prefix Then Ids.Add Id, Id
-    Next I
-    On Error GoTo 0
-    Id = Prefix
-    N = 1
-    Do While Contains(Ids, Id)
-        N = N + 1
-        Id = Prefix & "-" & N
-    Loop
-    NewRunId = Id
-End Function
-
-Private Function Contains(ByVal Items As Collection, ByVal Key As String) As Boolean
-    Dim V As Variant
-    On Error GoTo Absent
-    V = Items.Item(Key)
-    Contains = True
-Absent:
-End Function
-
-Private Function StatusText(ByVal State As String, ByVal RunId As String, ByVal Started As Date) As String
-    StatusText = State & ": " & RunId & ", " & Stamp(Started)
-End Function
-
-Private Function Stamp(ByVal T As Date) As String
-    'yyyy-mm-dd hh:nn:ss, independent of the host date and time separators.
-    Stamp = Format$(Year(T), "0000") & "-" & Format$(Month(T), "00") & "-" & Format$(Day(T), "00") & " " & _
-            Format$(Hour(T), "00") & ":" & Format$(Minute(T), "00") & ":" & _
-            Format$(Second(T), "00")
-End Function
-
-'
-'------------------------------------------------------------------------------
-'
-'                        NAMES, RANGES AND EXCEL STATE
+'                            NAMES AND CAPACITY
 '
 '------------------------------------------------------------------------------
 '
@@ -1333,80 +1208,59 @@ Private Function RowLimit(ByVal Header As Range) As Long
 End Function
 
 Private Sub CheckNames()
-    'Every name the operation uses exists and is on its sheet, before any
-    'calculation (workbook contract, defined names).
-    Dim Pairs As Variant, I As Long, Names As Variant, Name As Variant, Target As Range
-    Pairs = Array( _
-        "shSettings", "cfg_data_window_start cfg_data_window_end cfg_segment_list cfg_currency_allowlist " & _
-                      "cfg_refi_curve_series cfg_timely_reporting_attested", _
-        "shControls", "Controls_Totals", _
-        "shImport", "Import_Status Import_Lineage Import_Counts Import_Outcomes", _
-        "shFindings", "Findings_Status Findings_Summary Findings_Rows", _
-        "shReconciliation", "Reconciliation_Status Reconciliation_Totals Reconciliation_Controls", _
-        "shCalibration", "Calibration_Status", "shBacktest", "Backtest_Status", "shCashFlows", "CashFlows_Status", _
-        "shEVE", "EVE_Status", "shGap", "Gap_Status", "shMeasures", "Measures_Status", _
-        "shLog", "Log_Runs Run_Status Run_ID Run_Operation Run_Timestamp Run_Commit", _
-        "shReadme", "Build_Commit")
-    For I = 0 To UBound(Pairs) Step 2
-        Names = Split(Pairs(I + 1), " ")
-        For Each Name In Names
-            Set Target = Nothing
-            On Error Resume Next
-            Set Target = ThisWorkbook.Names(CStr(Name)).RefersToRange
-            On Error GoTo 0
-            If Target Is Nothing Then
-                Err.Raise vbObjectError + ERR_SETUP, SOURCE, "Name " & Name & " is missing"
-            End If
-            If Target.Worksheet.CodeName <> Pairs(I) Then
-                Err.Raise vbObjectError + ERR_SETUP, SOURCE, "Name " & Name & " is not on " & Pairs(I)
-            End If
-        Next Name
-    Next I
+
+'
+'------------------------------------------------------------------------------
+'                       REQUIRE THE NAMES OF THE IMPORT
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Requires every name the import uses to exist and to be on its sheet
+'
+' WHY THIS EXISTS
+'   The import checks every name before it reads a file or calculates
+'   anything (workbook contract, defined names)
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   Passes the names of each sheet to RequireNames
+'
+' ERROR POLICY
+'   As RequireNames: raises vbObjectError + 1401 for a missing or misplaced
+'   name
+'
+' DEPENDENCIES
+'   RequireNames
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' CHECK NAMES
+'------------------------------------------------------------------------------
+    'Require the names of every sheet the import reads or writes
+        RequireNames Array( _
+            "shSettings", "cfg_data_window_start cfg_data_window_end cfg_segment_list cfg_currency_allowlist " & _
+                "cfg_refi_curve_series cfg_timely_reporting_attested", _
+            "shControls", "Controls_Totals", _
+            "shImport", "Import_Status Import_Lineage Import_Counts Import_Outcomes", _
+            "shFindings", "Findings_Status Findings_Summary Findings_Rows", _
+            "shReconciliation", "Reconciliation_Status Reconciliation_Totals Reconciliation_Controls", _
+            "shCalibration", "Calibration_Status", "shBacktest", "Backtest_Status", _
+            "shCashFlows", "CashFlows_Status", "shEVE", "EVE_Status", "shGap", "Gap_Status", _
+            "shMeasures", "Measures_Status", _
+            "shLog", "Log_Runs Run_Status Run_ID Run_Operation Run_Timestamp Run_Commit", _
+            "shReadme", "Build_Commit")
+
 End Sub
-
-Private Function NamedRange(ByVal Name As String) As Range
-    Set NamedRange = ThisWorkbook.Names(Name).RefersToRange
-End Function
-
-Private Function NamedText(ByVal Name As String) As String
-    NamedText = CellText(NamedRange(Name), False)
-End Function
-
-Private Sub SetText(ByVal Cell As Range, ByVal Text As String)
-    Cell.NumberFormat = "@"
-    Cell.Value = Text
-End Sub
-
-Private Function HeaderWidth(ByVal Header As Range) As Long
-    'The number of header cells, from the named cell to the first empty one.
-    Do While Len(CStr(Header.Offset(0, HeaderWidth).Value)) > 0
-        HeaderWidth = HeaderWidth + 1
-    Loop
-End Function
-
-Private Function LastRow(ByVal Header As Range, ByVal Width As Long) As Long
-    'The last row with a value in the columns of the table, at least the
-    'header row: one read of the block between the header and the bottom
-    'of the used range.
-    Dim Used As Range, Bottom As Long, Block As Variant, I As Long, J As Long
-    LastRow = Header.Row
-    Set Used = Header.Worksheet.UsedRange
-    Bottom = Used.Row + Used.Rows.Count - 1
-    If Bottom <= Header.Row Then Exit Function
-    Block = Header.Offset(1, 0).Resize(Bottom - Header.Row, Width).Value
-    If Not IsArray(Block) Then
-        If Not IsEmpty(Block) Then LastRow = Header.Row + 1
-        Exit Function
-    End If
-    For I = UBound(Block, 1) To 1 Step -1
-        For J = 1 To Width
-            If Not IsEmpty(Block(I, J)) Then
-                LastRow = Header.Row + I
-                Exit Function
-            End If
-        Next J
-    Next I
-End Function
 
 Private Function RowCount(ByVal Table As Variant) As Long
     If Not IsEmpty(Table) Then RowCount = UBound(Table, 1)
@@ -1414,28 +1268,4 @@ End Function
 
 Private Function MinOf(ByVal A As Long, ByVal B As Long) As Long
     If A < B Then MinOf = A Else MinOf = B
-End Function
-
-Private Function SaveState() As Variant
-    SaveState = Array(Application.Calculation, Application.EnableEvents, Application.ScreenUpdating, _
-                      Application.DisplayAlerts)
-End Function
-
-Private Sub QuietState()
-    Application.ScreenUpdating = False
-    Application.EnableEvents = False
-    Application.DisplayAlerts = False
-    Application.Calculation = XL_MANUAL
-End Sub
-
-Private Function RestoreState(ByVal State As Variant) As Boolean
-    'Restore and confirm the saved settings; False when any differs.
-    On Error GoTo Unrestored
-    Application.Calculation = State(0)
-    Application.EnableEvents = State(1)
-    Application.ScreenUpdating = State(2)
-    Application.DisplayAlerts = State(3)
-    RestoreState = (Application.Calculation = State(0) And Application.EnableEvents = State(1) And _
-                    Application.ScreenUpdating = State(2) And Application.DisplayAlerts = State(3))
-Unrestored:
 End Function
