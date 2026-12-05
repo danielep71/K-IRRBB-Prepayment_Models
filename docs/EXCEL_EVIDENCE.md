@@ -55,7 +55,16 @@ A 32-bit `PASS` is reported as best-effort compile evidence, never as certificat
 
 ## Procedure
 
-Execution is manual (decision E1): a person runs Excel interactively. The procedure never changes macro security or Trust Center settings, apart from the recorded stage 1 and 6 exceptions; the tools never change them.
+The usual way is the runner `tools/Certify-Workbook.ps1`, started by double-clicking `tools/Certify-Workbook.cmd` in a clean checkout of the candidate. A person starts it on the Excel host and stays with it: Excel is visible throughout, the macros of the test workbook are enabled only through the host's own trust mechanism (the operator clicks *Enable Content* when Excel asks), and the operator is asked to confirm the compile when the runner cannot read its result. It records the same bindings and outcomes as the manual steps below:
+
+- it refuses an unclean checkout and records the full SHA;
+- it records the host and the security context as found, at the start and again at the end, and stops without changing anything when *Trust access to the VBA project object model* is off;
+- it runs stages 1 to 6 on the test build and stages 1, 2 and 6 on the production build: the builder, *Debug → Compile VBAProject* with macros disabled, a fresh open for `TEST_Harness.TEST_Run` (normal, injected, normal again) with the four Excel settings read before and after and the `Tests` table read after each run, a close without saving checked by the workbook's SHA-256, and the export with `components.py stage` and `compare`;
+- it writes `session.log` and `evidence.md`, one outcome per stage with the lines that support it, in a new `build\evidence-SHORTSHA-TIME` folder, and exits with 0 only when every stage is `PASS` on 64-bit Excel. On 32-bit Excel, or when the bitness cannot be determined, a run where every stage passes is recorded as `BEST_EFFORT`, never as certification ([bitness](#bitness)), and exits with 2.
+
+`TEST_Run` is the function behind `TEST_RunAll` and `TEST_RunInjected` without their message box. Attach `evidence.md` to the issue or pull request (E3). The manual steps stay as the fallback:
+
+Manual execution (decision E1): a person runs Excel interactively. The procedure never changes macro security or Trust Center settings, apart from the recorded stage 1 and 6 exceptions; the tools never change them.
 
 1. Check out the candidate in a clean tree: `git switch --detach FULL_SHA`, then `git status`.
 2. Create a record folder outside the checkout and start a UTF-8 `session.log` with the SHA and start time.
@@ -74,6 +83,6 @@ Evidence uses synthetic data only. Do not attach screenshots, workbooks or logs 
 
 | # | Decision | Outcome | Status |
 | ---: | --- | --- | --- |
-| E1 | Execution | Manual, interactive; an automated runner (such as the prototype's headless script) counts only after a reviewed design shows it records the same bindings and outcomes | Accepted 2026-10-21 |
+| E1 | Execution | Manual, interactive; an automated runner (such as the prototype's headless script) counts only after a reviewed design shows it records the same bindings and outcomes. `tools/Certify-Workbook.ps1` is that runner: operator-attended, visible Excel, macros only through the host trust mechanism ([procedure](#procedure)) | Accepted 2026-10-21; runner added under #42 |
 | E2 | Required hosts | 64-bit Windows Excel all stages; 32-bit compile best effort | Accepted 2026-10-21 |
 | E3 | Where records live | Attached to the issue or pull request of the candidate; never committed with workbook content | Accepted 2026-10-21 |

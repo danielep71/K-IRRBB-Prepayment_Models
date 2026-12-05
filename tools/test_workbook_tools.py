@@ -311,7 +311,8 @@ class ClearAdapterTables(unittest.TestCase):
 class Launchers(unittest.TestCase):
     """The double-click launchers call their scripts with parameters the scripts declare."""
 
-    LAUNCHERS = {'Build-Workbook.cmd': 'Build-Workbook.ps1', 'Compare-Workbook.cmd': 'Export-Workbook.ps1'}
+    LAUNCHERS = {'Build-Workbook.cmd': 'Build-Workbook.ps1', 'Certify-Workbook.cmd': 'Certify-Workbook.ps1',
+                 'Compare-Workbook.cmd': 'Export-Workbook.ps1'}
 
     @staticmethod
     def parameters(script: str) -> set[str]:
@@ -347,7 +348,8 @@ class Launchers(unittest.TestCase):
         for name in self.LAUNCHERS:
             text = (ROOT / 'tools' / name).read_text(encoding='ascii')
             targets = re.findall(r'set "(?:OUTPUT|OUT)=([^"]+)"', text)
-            self.assertTrue(targets, name)
+            if name != 'Certify-Workbook.cmd':    # its script chooses the record folder
+                self.assertTrue(targets, name)
             for target in targets:
                 self.assertTrue(target.startswith('%CD%\\build\\'), f'{name}: {target}')
                 self.assertNotIn('..', target, name)
@@ -380,6 +382,60 @@ class Launchers(unittest.TestCase):
             for line in (ROOT / 'tools' / name).read_text(encoding='ascii').splitlines():
                 if 'pip install' in line:
                     self.assertIn('--require-hashes --only-binary=:all:', line, name)
+
+
+class CertifyRunner(unittest.TestCase):
+    """The evidence runner calls what the test build has and changes no security setting."""
+
+    RUNNER = (ROOT / 'tools/Certify-Workbook.ps1').read_text(encoding='utf-8')
+    HARNESS = (ROOT / 'tests/modules/TEST_Harness.bas').read_text(encoding='ascii')
+
+    def test_macros_it_runs_exist(self) -> None:
+        sources = {path.stem: path.read_text(encoding='ascii') for folder in ('src', 'tests/modules')
+                   for path in (ROOT / folder).rglob('*.bas')}
+        called = set(re.findall(r"\$Macro \+ '([A-Za-z_.]+)'", self.RUNNER))
+        self.assertEqual(called, {'PREPAY_DatasetRunId', 'TEST_Harness.TEST_Run'})
+        self.assertIn('Public Function PREPAY_DatasetRunId() As String', sources['PREPAY_Dataset'])
+        self.assertIn('Public Function TEST_Run(Optional ByVal InjectCase As String = "") As String',
+                      sources['TEST_Harness'])
+
+    def test_injected_case_and_summary_match_the_harness(self) -> None:
+        injected = re.search(r'Public Const INJECTED_CASE As String = "([^"]+)"', self.HARNESS)
+        assert injected is not None
+        self.assertIn(f"$InjectedCase = '{injected.group(1)}'", self.RUNNER)
+        self.assertIn('SummaryLine = Passed & " of " & Total & " PASS"', self.HARNESS)
+        self.assertIn('" (injected failure in " & InjectCase & ")"', self.HARNESS)
+        self.assertIn('"$Total of $Total PASS"', self.RUNNER)
+        self.assertIn('"$($Total - 1) of $Total PASS (injected failure in $InjectedCase)"', self.RUNNER)
+
+    def test_tests_table_columns_match_the_layout(self) -> None:
+        tables = {table.name: table for sheet in layout.SHEETS for table in sheet.tables}
+        self.assertEqual(tables['Tests_Cases'].headers, ('case_id', 'outcome', 'injected', 'message'))
+        self.assertIn("Names.Item('Tests_Status')", self.RUNNER)
+
+    def test_every_required_stage_is_recorded(self) -> None:
+        required = re.search(r'\$Required = @\((.*?)\)\n', self.RUNNER, re.S)
+        assert required is not None
+        self.assertEqual(re.findall(r"'([^']+)'", required.group(1)), [
+            '1 Clean build (Test)', '2 Compile (Test)', '3 Smoke run', '4 Failure path', '5 Cleanup',
+            '6 Source round trip (Test)', '1 Clean build (Production)', '2 Compile (Production)',
+            '6 Source round trip (Production)'])
+
+    def test_only_64_bit_excel_certifies(self) -> None:
+        self.assertIn("$Certified = $AllPass -and $Bitness -eq '64-bit'", self.RUNNER)
+        success = self.RUNNER[self.RUNNER.index('if ($Certified) {\n'):]
+        self.assertIn('exit 0', success[:success.index('}')])
+        self.assertEqual(self.RUNNER.count('exit 0'), 1)
+
+    def test_it_never_changes_security_settings(self) -> None:
+        code = '\n'.join(line for line in self.RUNNER.splitlines() if not line.lstrip().startswith('#'))
+        for forbidden in ('Set-ItemProperty', 'New-ItemProperty', 'Remove-ItemProperty', 'reg add', 'reg.exe'):
+            self.assertNotIn(forbidden, code)
+        self.assertNotIn('AutomationSecurity = 1', code)
+
+    def test_scripts_it_calls_exist(self) -> None:
+        for script in re.findall(r"Join-Path \$PSScriptRoot '([^']+)'", self.RUNNER):
+            self.assertTrue((ROOT / 'tools' / script).is_file(), script)
 
 
 if __name__ == '__main__':
