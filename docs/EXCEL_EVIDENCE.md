@@ -60,7 +60,7 @@ The usual way is the runner `tools/Certify-Workbook.ps1`, started by double-clic
 - it refuses an unclean checkout and records the full SHA;
 - it records the host and the security context as found, at the start and again at the end, and stops without changing anything when *Trust access to the VBA project object model* is off;
 - it runs stages 1 to 6 on the test build and stages 1, 2 and 6 on the production build: the builder, *Debug → Compile VBAProject* with macros disabled, a fresh open for `TEST_Harness.TEST_Run` (normal, injected, normal again) with the four Excel settings read before and after and the `Tests` table read after each run, a close without saving checked by the workbook's SHA-256, and the export with `components.py stage` and `compare`;
-- it writes `session.log` and `evidence.md`, one outcome per stage with the lines that support it, in a new `build\evidence-SHORTSHA-TIME` folder, and exits with 0 only when every stage is `PASS`.
+- it writes `session.log` and `evidence.md`, one outcome per stage with the lines that support it, in a new `build\evidence-SHORTSHA-TIME` folder, and exits with 0 only when every stage is `PASS` on 64-bit Excel. On 32-bit Excel, or when the bitness cannot be determined, a run where every stage passes is recorded as `BEST_EFFORT`, never as certification ([bitness](#bitness)), and exits with 2.
 
 `TEST_Run` is the function behind `TEST_RunAll` and `TEST_RunInjected` without their message box. Attach `evidence.md` to the issue or pull request (E3). The manual steps stay as the fallback:
 

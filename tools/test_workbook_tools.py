@@ -421,6 +421,12 @@ class CertifyRunner(unittest.TestCase):
             '6 Source round trip (Test)', '1 Clean build (Production)', '2 Compile (Production)',
             '6 Source round trip (Production)'])
 
+    def test_only_64_bit_excel_certifies(self) -> None:
+        self.assertIn("$Certified = $AllPass -and $Bitness -eq '64-bit'", self.RUNNER)
+        success = self.RUNNER[self.RUNNER.index('if ($Certified) {\n'):]
+        self.assertIn('exit 0', success[:success.index('}')])
+        self.assertEqual(self.RUNNER.count('exit 0'), 1)
+
     def test_it_never_changes_security_settings(self) -> None:
         code = '\n'.join(line for line in self.RUNNER.splitlines() if not line.lstrip().startswith('#'))
         for forbidden in ('Set-ItemProperty', 'New-ItemProperty', 'Remove-ItemProperty', 'reg add', 'reg.exe'):

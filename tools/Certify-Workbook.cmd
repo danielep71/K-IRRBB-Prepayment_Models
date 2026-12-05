@@ -66,6 +66,8 @@ set "RC=%ERRORLEVEL%"
 echo.
 if "%RC%"=="0" (
     echo SUCCESS: every stage passed. Send build\evidence-...\evidence.md.
+) else if "%RC%"=="2" (
+    echo BEST EFFORT: every stage passed, but not on 64-bit Excel. Send evidence.md.
 ) else (
     echo FAILED: see evidence.md and session.log in the build\evidence-... folder.
 )

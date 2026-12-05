@@ -26,7 +26,9 @@ host's own trust mechanism. For the clean checkout of the candidate, it:
 8. stages 1, 2 and 6 again for the production build;
 9. writes evidence.md, one outcome per stage with the lines that support it,
    and the security context again at the end.
-The exit code is 0 only when every stage is PASS.
+The exit code is 0 only when every stage is PASS on 64-bit Excel; 2 when
+every stage passed on 32-bit or undetermined Excel (best effort, not
+certification); 1 otherwise.
 
 .REQUIREMENTS
 - Windows desktop Excel; Python 3.10+ with tools\requirements-build.txt.
@@ -329,6 +331,13 @@ if ($ClickToRun -and $ClickToRun.PSObject.Properties['Platform']) {
 }
 $Probe = New-Object -ComObject Excel.Application
 $ExcelText = 'Excel {0} (build {1})' -f $Probe.Version, $Probe.Build
+if ($Bitness -eq 'unknown' -and $Os.OSArchitecture -match '64') {
+    # Without a Click-to-Run record, the install folder tells: 32-bit Office sits under Program Files (x86).
+    $ExcelPath = [string]$Probe.Path
+    $X86 = ${env:ProgramFiles(x86)}
+    if ($X86 -and $ExcelPath.StartsWith($X86, [System.StringComparison]::OrdinalIgnoreCase)) { $Bitness = '32-bit' }
+    elseif ($env:ProgramW6432 -and $ExcelPath.StartsWith($env:ProgramW6432, [System.StringComparison]::OrdinalIgnoreCase)) { $Bitness = '64-bit' }
+}
 if ($ClickToRun -and $ClickToRun.PSObject.Properties['VersionToReport']) { $ExcelText += ", version $($ClickToRun.VersionToReport)" }
 Close-Excel $Probe $null
 $SecurityStart = Get-Security
@@ -369,6 +378,9 @@ foreach ($Key in $Required) {
 $SecurityEnd = Get-Security
 $Finished = Get-Stamp
 $AllPass = @($Required | Where-Object { $Stages[$_].outcome -ne 'PASS' }).Count -eq 0
+# Only 64-bit Excel certifies; elsewhere a pass is best-effort evidence (docs/EXCEL_EVIDENCE.md, Bitness).
+$Certified = $AllPass -and $Bitness -eq '64-bit'
+$Result = if ($Certified) { 'PASS' } elseif ($AllPass) { "BEST_EFFORT: every stage passed on $Bitness Excel, which is not certification" } else { 'FAIL' }
 $Lines.Add("# Excel evidence record for $($Commit.Substring(0, 7))")
 $Lines.Add('')
 $Lines.Add("- Candidate: ``$Commit``, clean checkout")
@@ -384,7 +396,7 @@ foreach ($Key in $Required) {
     $Lines.Add("| $Key | $($Stages[$Key].outcome) | $((($Stages[$Key].evidence) -join '<br>') -replace '\|', '/') |")
 }
 $Lines.Add('')
-$Lines.Add("Result: **$(if ($AllPass) { 'PASS' } else { 'FAIL' })**")
+$Lines.Add("Result: **$Result**")
 if ($Script:CaseTable.Count -gt 0) {
     $Lines.Add('')
     $Lines.Add('## Tests table after the smoke run')
@@ -399,9 +411,13 @@ Write-Host "Evidence record: $Record"
 if ($SecurityEnd.Vbom -eq 'On') {
     Write-Host 'If you turned on "Trust access to the VBA project object model" only for this run, turn it off now.'
 }
-if ($AllPass) {
-    Write-Host 'RESULT=PASS: every stage passed.'
+if ($Certified) {
+    Write-Host 'RESULT=PASS: every stage passed on 64-bit Excel.'
     exit 0
+}
+if ($AllPass) {
+    Write-Host "RESULT=$Result. Send evidence.md all the same."
+    exit 2
 }
 Write-Host 'RESULT=FAIL: see evidence.md and session.log. Keep the record folder as it is.'
 exit 1
