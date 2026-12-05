@@ -308,5 +308,56 @@ class ClearAdapterTables(unittest.TestCase):
             self.assertNotIn(kept, code)
 
 
+class Launchers(unittest.TestCase):
+    """The double-click launchers call their scripts with parameters the scripts declare."""
+
+    LAUNCHERS = {'Build-Workbook.cmd': 'Build-Workbook.ps1', 'Compare-Workbook.cmd': 'Export-Workbook.ps1'}
+
+    @staticmethod
+    def parameters(script: str) -> set[str]:
+        text = (ROOT / 'tools' / script).read_text(encoding='utf-8')
+        block = text[text.index('param('):text.index('\n)', text.index('param('))]
+        return set(re.findall(r'\]\$([A-Za-z]+)', block))
+
+    def test_every_launcher_is_listed(self) -> None:
+        self.assertEqual(sorted(path.name for path in (ROOT / 'tools').glob('*.cmd')), sorted(self.LAUNCHERS))
+
+    def test_launchers_are_ascii_and_pause_before_every_exit(self) -> None:
+        for name in self.LAUNCHERS:
+            lines = (ROOT / 'tools' / name).read_text(encoding='ascii').splitlines()
+            self.assertEqual(lines[:2], ['@echo off', 'setlocal EnableExtensions'], name)
+            self.assertEqual(lines[-1], 'exit /b %RC%', name)
+            for number, line in enumerate(lines):
+                if line.strip().startswith('exit /b'):
+                    self.assertEqual(lines[number - 1].strip(), 'pause', f'{name}:{number + 1}')
+
+    def test_launchers_pass_only_declared_parameters(self) -> None:
+        for name, script in self.LAUNCHERS.items():
+            text = (ROOT / 'tools' / name).read_text(encoding='ascii')
+            self.assertIn(f'set "SCRIPT=%~dp0{script}"', text, name)
+            calls = [line for line in text.splitlines() if '-File "%SCRIPT%"' in line]
+            self.assertEqual(len(calls), 1, name)
+            passed = set(re.findall(r' -([A-Z][A-Za-z]+)', calls[0].split('-File "%SCRIPT%"')[1]))
+            self.assertTrue(passed, name)
+            self.assertLessEqual(passed, self.parameters(script), name)
+
+    def test_outputs_stay_in_the_ignored_build_folder(self) -> None:
+        ignored = (ROOT / '.gitignore').read_text(encoding='utf-8').splitlines()
+        self.assertIn('/build/', ignored)
+        for name in self.LAUNCHERS:
+            text = (ROOT / 'tools' / name).read_text(encoding='ascii')
+            targets = re.findall(r'set "(?:OUTPUT|OUT)=([^"]+)"', text)
+            self.assertTrue(targets, name)
+            for target in targets:
+                self.assertTrue(target.startswith('%CD%\\build\\'), f'{name}: {target}')
+                self.assertNotIn('..', target, name)
+
+    def test_pip_installs_verify_hashes(self) -> None:
+        for name in self.LAUNCHERS:
+            for line in (ROOT / 'tools' / name).read_text(encoding='ascii').splitlines():
+                if 'pip install' in line:
+                    self.assertIn('--require-hashes --only-binary=:all:', line, name)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -40,6 +40,8 @@ The workbook is generated, never committed ([workbook contract](../docs/WORKBOOK
 | `components.py compare` | Any | Compares an export with a manifest: missing, extra or changed components, a wrong VBA type (a sheet's module must be a document module), code in document modules and non-default references fail |
 | `Build-Workbook.ps1` | Windows Excel | Stage 1: stages, generates the template, imports the components with macros disabled, saves, exports again and compares; writes the `.xlsm` and its `.build.json` record only on `PASS` |
 | `Export-Workbook.ps1` | Windows Excel | Stage 6: exports every component, its VBA type and the reference names of a saved workbook into a new folder, without saving it |
+| `Build-Workbook.cmd` | Windows Excel | Double-click launcher for stage 1: asks for the build (Test by default) and runs `Build-Workbook.ps1` into `build\prepay-test.xlsm` or `build\prepay.xlsm`, replaced on every run |
+| `Compare-Workbook.cmd` | Windows Excel | Launcher for stage 6: drag the closed workbook onto it; it reads the build and commit from the `.build.json` record and runs `Export-Workbook.ps1`, `components.py stage` and `components.py compare` into a new `build\compare-<build>-<time>` folder |
 
 The **test build** adds `tests/modules/` (`TEST_`), the generated fixture modules and the `Tests` sheet; the **production build** excludes them and `examples/`. Source folders map to prefixes: `src/core/` `CORE_`, `src/modules/` `PREPAY_`, `src/workbook/` `WB_`, `tests/modules/` `TEST_`; `src/classes/` holds `.cls` files. UserForms are rejected until a reviewed `.frx` binary exception exists. VBA source must be ASCII, because Git holds UTF-8 and the VBE imports Windows-1252.
 
@@ -51,6 +53,13 @@ powershell.exe -NoProfile -File .\tools\Build-Workbook.ps1 -Build Test -OutputPa
 powershell.exe -NoProfile -File .\tools\Export-Workbook.ps1 -WorkbookPath C:\Work\prepay-test.xlsm -OutputFolder C:\Work\export
 python tools/components.py stage --build test --commit HEAD --out C:\Work\stage
 python tools/components.py compare --manifest C:\Work\stage\manifest.json --export C:\Work\export
+```
+
+Or, without typing the commands, double-click `tools\Build-Workbook.cmd` (stage 1) and, after the run, drag the closed workbook onto `tools\Compare-Workbook.cmd` (stage 6). Both work from the checkout they sit in, keep their outputs in the ignored `build\` folder, show where they wrote and wait for a key before closing; the exit code is that of the step that failed. A workbook without a `.build.json` record is compared with the checked-out commit, after asking for its build. The launchers run PowerShell with `-ExecutionPolicy Bypass` for that process only; they change no Trust Center or macro setting.
+
+```bat
+tools\Build-Workbook.cmd Production
+tools\Compare-Workbook.cmd build\prepay.xlsm
 ```
 
 Importing and exporting need *Trust access to the VBA project object model*. The scripts never change it or any macro setting; when access is refused they stop. Record in the [Excel evidence](../docs/EXCEL_EVIDENCE.md) whether it had to be enabled and that it was turned off afterwards. Offline tests cover the layout, staging and comparison logic and the generated template's sheets, CodeNames and names; the PowerShell scripts have no automated test and run only on a real Excel host. A tool `PASS` is not compile, run or numerical evidence.
