@@ -7,7 +7,7 @@ set "SCRIPT=%~dp0Export-Workbook.ps1"
 
 if not exist "%SCRIPT%" (
     echo ERROR: PowerShell script not found:
-    echo   %SCRIPT%
+    echo   "%SCRIPT%"
     echo.
     pause
     exit /b 1
@@ -30,7 +30,7 @@ set "WORKBOOK=%WORKBOOK:"=%"
 
 if not exist "%WORKBOOK%" (
     echo ERROR: Workbook not found:
-    echo   %WORKBOOK%
+    echo   "%WORKBOOK%"
     echo.
     pause
     exit /b 1
@@ -69,7 +69,7 @@ if /i "%BUILD%"=="t" set "STAGE_BUILD=test"
 if /i "%BUILD%"=="production" set "STAGE_BUILD=production"
 if /i "%BUILD%"=="p" set "STAGE_BUILD=production"
 if not defined STAGE_BUILD (
-    echo ERROR: the build must be Test or Production: %BUILD%
+    echo ERROR: the build must be Test or Production: "%BUILD%"
     echo.
     pause
     exit /b 1
@@ -81,12 +81,12 @@ set "OUT=%CD%\build\compare-%STAGE_BUILD%-%STAMP%"
 echo Prepayment workbook source round trip
 echo.
 echo Workbook, closed in every Excel window:
-echo   %WORKBOOK%
+echo   "%WORKBOOK%"
 echo Build and commit:
-echo   %STAGE_BUILD% %COMMIT%
+echo   "%STAGE_BUILD%" build of "%COMMIT%"
 if not defined RECORD echo   (no .build.json record: the checked-out commit is used)
 echo Export and manifest:
-echo   %OUT%
+echo   "%OUT%"
 echo.
 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT%" -WorkbookPath "%WORKBOOK%" -OutputFolder "%OUT%\export"

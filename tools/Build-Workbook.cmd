@@ -7,7 +7,7 @@ set "SCRIPT=%~dp0Build-Workbook.ps1"
 
 if not exist "%SCRIPT%" (
     echo ERROR: PowerShell script not found:
-    echo   %SCRIPT%
+    echo   "%SCRIPT%"
     echo.
     pause
     exit /b 1
@@ -28,7 +28,7 @@ if /i "%BUILD%"=="t" set "NAME=prepay-test.xlsm"
 if /i "%BUILD%"=="production" set "NAME=prepay.xlsm"
 if /i "%BUILD%"=="p" set "NAME=prepay.xlsm"
 if not defined NAME (
-    echo ERROR: the build must be Test or Production: %BUILD%
+    echo ERROR: the build must be Test or Production: "%BUILD%"
     echo.
     pause
     exit /b 1
@@ -61,11 +61,11 @@ if not exist "%CD%\build\" mkdir "%CD%\build"
 echo Prepayment workbook build
 echo.
 echo Repository:
-echo   %CD%
+echo   "%CD%"
 echo Build:
-echo   %BUILD%
+echo   "%BUILD%"
 echo Workbook, replaced if it exists:
-echo   %OUTPUT%
+echo   "%OUTPUT%"
 echo.
 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT%" -Build %BUILD% -OutputPath "%OUTPUT%" -Python %PY% -Force
@@ -73,13 +73,13 @@ set "RC=%ERRORLEVEL%"
 
 echo.
 if "%RC%"=="0" (
-    echo SUCCESS: %BUILD% workbook built from the checked-out commit.
+    echo SUCCESS: the workbook was built from the checked-out commit.
     echo Open it, run Debug - Compile VBAProject, then the stages of
     echo docs\EXCEL_EVIDENCE.md. Close it without saving.
 ) else (
     echo FAILED: the build returned exit code %RC%. See the messages above.
 )
-if "%RC%"=="0" echo   %OUTPUT%
+if "%RC%"=="0" echo   "%OUTPUT%"
 echo.
 pause
 exit /b %RC%

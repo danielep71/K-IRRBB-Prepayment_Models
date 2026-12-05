@@ -358,6 +358,15 @@ class Launchers(unittest.TestCase):
                 if line.startswith('if ') and '&&' in line:
                     self.fail(f'{name}: group the command after the if in a block: {line}')
 
+    def test_echoed_values_are_quoted(self) -> None:
+        # A path holding ")" would end an enclosing block, and "&" would end the command.
+        for name in self.LAUNCHERS:
+            for line in (ROOT / 'tools' / name).read_text(encoding='ascii').splitlines():
+                if 'echo ' in line:
+                    shown = re.sub(r'"[^"]*"', '', line.split('echo ', 1)[1])
+                    for variable in re.findall(r'%([A-Z_]+)%', shown):
+                        self.assertIn(variable, ('RC', 'PY'), f'{name}: quote %{variable}% in: {line}')
+
     def test_pip_installs_verify_hashes(self) -> None:
         for name in self.LAUNCHERS:
             for line in (ROOT / 'tools' / name).read_text(encoding='ascii').splitlines():
