@@ -33,7 +33,9 @@ Review: PREPAY_Import, PREPAY_ImportResult, PREPAY_DatasetRunId and
 PREPAY_DatasetResult (#114) were accepted as written on 2026-12-05 (#42).
 PREPAY_ValidateImport, PREPAY_StagedResult and PREPAY_CommitImport were
 added on 2026-12-05 (#42) so that the import adapter can check every
-output before the accepted dataset changes.
+output before the accepted dataset changes; they were reviewed and
+accepted as written on 2026-12-05 in the pull request that added them
+(#242).
 
 Function PREPAY_Import(ByRef LoansData() As Byte, ByVal LoansLength As Long,
                        ByRef PanelData() As Byte, ByVal PanelLength As Long,
