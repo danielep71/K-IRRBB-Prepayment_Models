@@ -29,6 +29,14 @@ Function PREPAY_SmmFromCpr(ByVal Cpr As Double) As Double
 
 Module PREPAY_Dataset (docs/methodology/DATA_CONTRACT.md; docs/WORKBOOK_CONTRACT.md, W7)
 ---------------------------------------------------------------------------------------
+Review: PREPAY_Import, PREPAY_ImportResult, PREPAY_DatasetRunId and
+PREPAY_DatasetResult (#114) were accepted as written on 2026-12-05 (#42).
+PREPAY_ValidateImport, PREPAY_StagedResult and PREPAY_CommitImport were
+added on 2026-12-05 (#42) so that the import adapter can check every
+output before the accepted dataset changes; they were reviewed and
+accepted as written on 2026-12-05 in the pull request that added them
+(#242).
+
 Function PREPAY_Import(ByRef LoansData() As Byte, ByVal LoansLength As Long,
                        ByRef PanelData() As Byte, ByVal PanelLength As Long,
                        ByRef RatesData() As Byte, ByVal RatesLength As Long,
@@ -43,8 +51,34 @@ Function PREPAY_Import(ByRef LoansData() As Byte, ByVal LoansLength As Long,
     header first, fields joined with commas. With no error the import
     becomes the accepted dataset under RunId, with each file's size and
     SHA-256; with any error the accepted dataset is unchanged. Invalid data
-    is reported as findings, never raised.
+    is reported as findings, never raised. Each call first drops any
+    dataset prepared by PREPAY_ValidateImport.
     Raises vbObjectError + 1002 for an argument of the wrong form.
+
+Function PREPAY_ValidateImport(ByRef LoansData() As Byte, ByVal LoansLength As Long,
+                               ByRef PanelData() As Byte, ByVal PanelLength As Long,
+                               ByRef RatesData() As Byte, ByVal RatesLength As Long,
+                               ByVal WindowStart As String, ByVal WindowEnd As String,
+                               ByVal Allowlist As String, ByVal ControlLines As Variant) As Long
+    The validation of PREPAY_Import, with the same arguments except RunId
+    and the same checks, without accepting the import: returns the number
+    of errors and, with none, prepares the dataset for PREPAY_StagedResult
+    and PREPAY_CommitImport. The accepted dataset is unchanged. Each call,
+    including one that raises, first drops any dataset prepared before.
+    Raises vbObjectError + 1002 for an argument of the wrong form.
+
+Function PREPAY_StagedResult(ByVal Kind As String) As Variant
+    A result of the prepared dataset, with the kinds and forms of
+    PREPAY_DatasetResult; Empty when nothing is prepared. Lets a caller
+    check what a commit would write before committing.
+    Raises vbObjectError + 1002 for another Kind.
+
+Sub PREPAY_CommitImport(ByVal RunId As String)
+    Makes the prepared dataset the accepted dataset under RunId and drops
+    the prepared one.
+    Raises vbObjectError + 1002 for an empty RunId and vbObjectError + 1003
+    when no validated import is prepared; the accepted dataset is then
+    unchanged.
 
 Function PREPAY_ImportResult(ByVal Kind As String) As Variant
     The findings and results of the last import, accepted or not, as a

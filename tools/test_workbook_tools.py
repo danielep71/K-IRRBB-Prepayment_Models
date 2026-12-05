@@ -219,5 +219,55 @@ class Stage(unittest.TestCase):
                 components.stage(layout.PRODUCTION, 'HEAD', out)
 
 
+class ImportSourceOrder(unittest.TestCase):
+    """WB_Import checks the workbook before any file access (workbook contract, defined names; W10)."""
+
+    SOURCE = (ROOT / 'src/workbook/WB_ImportAdapter.bas').read_text(encoding='ascii')
+
+    def body(self, signature: str) -> str:
+        start = self.SOURCE.index(signature)
+        return self.SOURCE[start:self.SOURCE.index('\nEnd ', start)]
+
+    @staticmethod
+    def code(body: str) -> str:
+        return '\n'.join(line for line in body.splitlines() if not line.lstrip().startswith("'"))
+
+    def test_preflight_comes_before_dialogs_and_reads(self) -> None:
+        code = self.code(self.body('Public Sub WB_Import()'))
+        preflight = code.index('WB_ImportPreflight()')
+        for access in ('GetOpenFilename', 'ReadFile '):
+            self.assertLess(preflight, code.index(access), access)
+        self.assertRegex(code[preflight:code.index('GetOpenFilename')], r'If Len\(Setup\) > 0 Then[^\n]*\n[^\n]*\n\s*Exit Sub')
+
+    def test_preflight_checks_every_name(self) -> None:
+        self.assertIn('CheckNames', self.code(self.body('Public Function WB_ImportPreflight()')))
+
+    def test_capacity_is_checked_before_the_commit_and_the_writes(self) -> None:
+        code = self.code(self.body('Public Function WB_ImportBytes('))
+        capacity = code.index('Stage = "capacity"')
+        self.assertLess(code.index('PREPAY_ValidateImport('), capacity)
+        self.assertNotIn('PREPAY_Import(', code)
+        for later in ('PREPAY_CommitImport', 'WriteTable'):
+            self.assertLess(capacity, code.index(later), later)
+
+
+class PreparedDatasetDiscard(unittest.TestCase):
+    """An argument error must not leave an earlier prepared dataset to commit."""
+
+    SOURCE = (ROOT / 'src/modules/PREPAY_Dataset.bas').read_text(encoding='ascii')
+
+    def code(self, signature: str) -> str:
+        start = self.SOURCE.index(signature)
+        body = self.SOURCE[start:self.SOURCE.index('\nEnd ', start)]
+        return '\n'.join(line for line in body.splitlines() if not line.lstrip().startswith("'"))
+
+    def test_discard_comes_before_every_argument_check(self) -> None:
+        for signature, first_check in (
+                ('Public Function PREPAY_Import(', 'Fail '),
+                ('Private Function ValidateAndStage(', 'CheckBytes ')):
+            code = self.code(signature)
+            self.assertLess(code.index('CORE_DatasetDiscard'), code.index(first_check), signature)
+
+
 if __name__ == '__main__':
     unittest.main()
