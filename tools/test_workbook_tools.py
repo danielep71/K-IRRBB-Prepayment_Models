@@ -352,6 +352,12 @@ class Launchers(unittest.TestCase):
                 self.assertTrue(target.startswith('%CD%\\build\\'), f'{name}: {target}')
                 self.assertNotIn('..', target, name)
 
+    def test_conditional_assignments_are_grouped(self) -> None:
+        for name in self.LAUNCHERS:
+            for line in (ROOT / 'tools' / name).read_text(encoding='ascii').splitlines():
+                if line.startswith('if ') and '&&' in line:
+                    self.fail(f'{name}: group the command after the if in a block: {line}')
+
     def test_pip_installs_verify_hashes(self) -> None:
         for name in self.LAUNCHERS:
             for line in (ROOT / 'tools' / name).read_text(encoding='ascii').splitlines():

@@ -37,7 +37,9 @@ if /i "%NAME%"=="prepay.xlsm" (set "BUILD=Production") else (set "BUILD=Test")
 
 set "PY="
 python -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>nul && set "PY=python"
-if not defined PY py -3 -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>nul && set "PY=py"
+if not defined PY (
+    py -3 -c "import sys; sys.exit(sys.version_info < (3, 10))" >nul 2>nul && set "PY=py"
+)
 if not defined PY (
     echo ERROR: Python 3.10 or later was not found on PATH.
     echo.
