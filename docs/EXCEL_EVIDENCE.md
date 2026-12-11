@@ -83,6 +83,6 @@ Evidence uses synthetic data only. Do not attach screenshots, workbooks or logs 
 
 | # | Decision | Outcome | Status |
 | ---: | --- | --- | --- |
-| E1 | Execution | Manual, interactive; an automated runner (such as the prototype's headless script) counts only after a reviewed design shows it records the same bindings and outcomes. `tools/Certify-Workbook.ps1` is that runner: operator-attended, visible Excel, macros only through the host trust mechanism ([procedure](#procedure)) | Accepted 2026-10-21; runner added under #42 |
+| E1 | Execution | Manual, interactive; an automated runner (such as the prototype's headless script) counts only after a reviewed design shows it records the same bindings and outcomes. `tools/Certify-Workbook.ps1` is that runner: operator-attended, visible Excel, macros only through the host trust mechanism ([procedure](#procedure)) | Accepted 2026-10-21; runner accepted 2026-12-11 on the review of #246 |
 | E2 | Required hosts | 64-bit Windows Excel all stages; 32-bit compile best effort | Accepted 2026-10-21 |
 | E3 | Where records live | Attached to the issue or pull request of the candidate; never committed with workbook content | Accepted 2026-10-21 |
