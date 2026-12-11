@@ -53,7 +53,7 @@ A `PASS` line shows the expected value as written in the module, so the text doe
 
 ### Execution evidence
 
-Not yet executed in Excel. The example was added after the [record of `4024d25`](https://github.com/danielep71/K-IRRBB-Prepayment_Models/issues/42#excel-evidence--2026-12-11), which therefore does not cover it; the next evidence run of a commit that contains it records its output. Until then it has run only in a headless LibreOffice Basic smoke check, which is not Excel evidence.
+Executed in Excel on 2026-12-11: the [record of `78bd8aa`](https://github.com/danielep71/K-IRRBB-Prepayment_Models/issues/44#excel-evidence--2026-12-11), the commit that added the example, ran it on Windows Excel 16 (64-bit) in the test build. Its section *Example run (#44)* is `PASS`, and its five lines are exactly the expected output above. The record covers that commit only; a later change to the example or to the facade it calls needs a new run.
 
 ### Limitations
 
