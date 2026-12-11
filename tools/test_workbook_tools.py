@@ -464,6 +464,14 @@ class CertifyRunner(unittest.TestCase):
             self.assertNotIn(forbidden, code)
         self.assertNotIn('AutomationSecurity = 1', code)
 
+    def test_compile_stage_reaches_the_vbe_by_name(self) -> None:
+        # Windows PowerShell under strict mode did not expose the members of $Excel.VBE (#42).
+        stage = self.RUNNER[self.RUNNER.index('function Invoke-Compile'):]
+        stage = stage[:stage.index('\n}\n')]
+        self.assertIn("$Vbe = Get-ComValue $Project 'VBE'", stage)
+        self.assertNotIn('$Excel.VBE', self.RUNNER)
+        self.assertEqual(re.findall(r'\$(?:Vbe|Bars|Control)\.\w', stage), [])
+
     def test_scripts_it_calls_exist(self) -> None:
         for script in re.findall(r"Join-Path \$PSScriptRoot '([^']+)'", self.RUNNER):
             self.assertTrue((ROOT / 'tools' / script).is_file(), script)

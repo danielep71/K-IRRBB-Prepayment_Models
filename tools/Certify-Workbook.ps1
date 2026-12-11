@@ -102,6 +102,28 @@ function Invoke-Excel([scriptblock]$Call) {
     }
 }
 
+# Calls by name through IDispatch. PowerShell's COM adapter does not always expose the VBE
+# objects of an out-of-process Excel: under strict mode, reading MainWindow from the VBE of
+# Excel.Application stopped stage 2 on 2026-12-11 with "The property 'MainWindow' cannot be
+# found on this object".
+function Get-ComValue($Object, [string]$Name) {
+    if ($null -eq $Object) { throw "Cannot read $Name of a missing COM object." }
+    return [System.__ComObject].InvokeMember($Name, [System.Reflection.BindingFlags]::GetProperty,
+        $null, $Object.psobject.BaseObject, $null)
+}
+
+function Set-ComValue($Object, [string]$Name, $Value) {
+    if ($null -eq $Object) { throw "Cannot set $Name of a missing COM object." }
+    [void][System.__ComObject].InvokeMember($Name, [System.Reflection.BindingFlags]::SetProperty,
+        $null, $Object.psobject.BaseObject, @($Value.psobject.BaseObject))
+}
+
+function Invoke-ComMethod($Object, [string]$Name, [object[]]$Arguments) {
+    if ($null -eq $Object) { throw "Cannot call $Name of a missing COM object." }
+    return [System.__ComObject].InvokeMember($Name, [System.Reflection.BindingFlags]::InvokeMethod,
+        $null, $Object.psobject.BaseObject, $Arguments)
+}
+
 function Get-Security {
     $Version = $null
     foreach ($Key in Get-ChildItem 'HKCU:\Software\Microsoft\Office' -ErrorAction SilentlyContinue) {
@@ -162,17 +184,21 @@ function Invoke-Compile([string]$Build, [string]$Workbook) {
         $Excel.Visible = $true
         $Excel.AutomationSecurity = $ForceDisable
         $Book = Invoke-Excel { $Excel.Workbooks.Open($Workbook, 0, $true) }
-        $Vbe = $Excel.VBE
-        $Vbe.MainWindow.Visible = $true
-        try { $Vbe.ActiveVBProject = $Book.VBProject } catch { Write-Session "Could not select the project: $($_.Exception.Message)" }
-        $Control = $Vbe.CommandBars.FindControl(1, $CompileControlId)
+        # The VBE is reached from the project, the object the builder already uses, by name.
+        $Project = $Book.VBProject
+        $Vbe = Get-ComValue $Project 'VBE'
+        if ($null -eq $Vbe) { throw 'The VBE of the workbook project is not available.' }
+        try { Set-ComValue (Get-ComValue $Vbe 'MainWindow') 'Visible' $true } catch { Write-Session "Could not show the VBE: $($_.Exception.Message)" }
+        try { Set-ComValue $Vbe 'ActiveVBProject' $Project } catch { Write-Session "Could not select the project: $($_.Exception.Message)" }
+        $Bars = Get-ComValue $Vbe 'CommandBars'
+        $Control = Invoke-ComMethod $Bars 'FindControl' @(1, $CompileControlId)
         if ($null -eq $Control) { throw 'Debug > Compile VBAProject was not found in the VBE.' }
         Write-Host 'If a compile error dialog appears, copy its text, click OK and answer N below.'
-        if ($Control.Enabled) { Invoke-Excel { $Control.Execute() } | Out-Null }
+        if (Get-ComValue $Control 'Enabled') { Invoke-Excel { Invoke-ComMethod $Control 'Execute' @() } | Out-Null }
         $Compiled = $false
         for ($I = 0; $I -lt 10 -and -not $Compiled; $I++) {
             Start-Sleep -Milliseconds 500
-            $Compiled = -not $Vbe.CommandBars.FindControl(1, $CompileControlId).Enabled
+            $Compiled = -not (Get-ComValue (Invoke-ComMethod $Bars 'FindControl' @(1, $CompileControlId)) 'Enabled')
         }
         if ($Compiled) {
             Set-Stage "2 Compile ($Build)" 'PASS' @('Debug > Compile VBAProject completed; the command is greyed out')
