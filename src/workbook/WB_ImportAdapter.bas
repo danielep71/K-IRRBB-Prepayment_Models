@@ -74,9 +74,9 @@ Option Explicit
 '------------------------------------------------------------------------------
 ' PRIVATE CONSTANTS
 '------------------------------------------------------------------------------
-    Private Const OPERATION         As String = "IMPORT"            'Operation name of the Log
+    Private Const OPERATION_NAME         As String = "IMPORT"            'Operation name of the Log
     Private Const MAX_FINDING_ROWS  As Long = 100000                'Findings_Rows limit (W4)
-    Private Const SOURCE            As String = "WB_ImportAdapter"  'Error source
+    Private Const ERR_SOURCE            As String = "WB_ImportAdapter"  'Error source
 
     'Error numbers
     Private Const ERR_SETUP         As Long = 1401                  'Workbook setup or file error
@@ -162,7 +162,7 @@ Public Sub WB_Import()
     'Stop before any dialog or file read when the workbook is not set up
         Setup = WB_ImportPreflight()
         If Len(Setup) > 0 Then
-            MsgBox Setup & " No file was read and nothing was changed.", vbExclamation, SOURCE
+            MsgBox Setup & " No file was read and nothing was changed.", vbExclamation, ERR_SOURCE
             Exit Sub
         End If
 
@@ -174,7 +174,7 @@ Public Sub WB_Import()
         For RoleIndex = 0 To 2
             Picked = Application.GetOpenFilename("CSV files (*.csv),*.csv", , "Select " & Roles(RoleIndex))
             If VarType(Picked) = vbBoolean Then
-                MsgBox "Import cancelled; nothing was changed.", vbInformation, SOURCE
+                MsgBox "Import cancelled; nothing was changed.", vbInformation, ERR_SOURCE
                 Exit Sub
             End If
             Paths(RoleIndex) = CStr(Picked)
@@ -200,15 +200,15 @@ Public Sub WB_Import()
         Select Case Errors
             Case 0
                 MsgBox "Import accepted: " & NamedText("Run_ID") & ". Warnings are on Findings.", _
-                    vbInformation, SOURCE
+                    vbInformation, ERR_SOURCE
             Case Is > 0
                 MsgBox "Import rejected with " & Errors & " errors; see Findings. " & _
-                    "The accepted dataset is unchanged.", vbExclamation, SOURCE
+                    "The accepted dataset is unchanged.", vbExclamation, ERR_SOURCE
             Case Else
-                MsgBox "Import failed: " & mFailure, vbCritical, SOURCE
+                MsgBox "Import failed: " & mFailure, vbCritical, ERR_SOURCE
         End Select
     'Report a Log row that could not be written
-        If Len(mLogError) > 0 Then MsgBox "The Log row could not be written: " & mLogError, vbExclamation, SOURCE
+        If Len(mLogError) > 0 Then MsgBox "The Log row could not be written: " & mLogError, vbExclamation, ERR_SOURCE
 
 '------------------------------------------------------------------------------
 ' EXIT PROCEDURE
@@ -222,7 +222,7 @@ Public Sub WB_Import()
 Unreadable:
     'Report the file that could not be read
         MsgBox "A selected file could not be read: " & Err.Description & ". Nothing was changed.", _
-            vbCritical, SOURCE
+            vbCritical, ERR_SOURCE
 
 End Sub
 
@@ -453,12 +453,12 @@ Public Function WB_ImportBytes( _
     'Check every name before anything else
         Stage = "names"
         CheckNames
-        RunId = NewRunId(OPERATION, Started)
+        RunId = NewRunId(OPERATION_NAME, Started)
     'Read the run settings and require the attestation
         Stage = "settings"
         Set Settings = ReadSettings()
         If Settings.Item("timely_reporting_attested") <> "Y" Then
-            Err.Raise vbObjectError + ERR_SETUP, SOURCE, _
+            Err.Raise vbObjectError + ERR_SETUP, ERR_SOURCE, _
                 "timely_reporting_attested must be Y"
         End If
         Controls = ControlLines()
@@ -524,7 +524,7 @@ Public Function WB_ImportBytes( _
     'Mark Findings current, every result stale and the run
         SetStatus "Findings", "CURRENT", RunId, Started
         MarkResults "STALE", RunId, Started
-        SetRun OPERATION, IIf(Errors = 0, "CURRENT", "FAILED"), RunId, Started
+        SetRun OPERATION_NAME, IIf(Errors = 0, "CURRENT", "FAILED"), RunId, Started
 
 '------------------------------------------------------------------------------
 ' EXIT PROCEDURE
@@ -532,7 +532,7 @@ Public Function WB_ImportBytes( _
 Finish:
     'Restore Excel and log the run, except after a names failure
         Restored = RestoreState(State)
-        If Stage <> "names" Then mLogError = AppendLog(OPERATION, RunId, Started, Outcome, Restored, FirstError)
+        If Stage <> "names" Then mLogError = AppendLog(OPERATION_NAME, RunId, Started, Outcome, Restored, FirstError)
     'Return the number of errors
         WB_ImportBytes = Errors
         Exit Function
@@ -589,7 +589,7 @@ Private Function ReadSettings() As Collection
     For Each Code In SettingCodes()
         Set Cell = NamedRange("cfg_" & Code)
         If Not IsEmpty(Cell.Value) And VarType(Cell.Value) <> vbString Then
-            Err.Raise vbObjectError + ERR_SETUP, SOURCE, Code & " must be text in the file format (W11)"
+            Err.Raise vbObjectError + ERR_SETUP, ERR_SOURCE, Code & " must be text in the file format (W11)"
         End If
         Out.Add CellText(Cell, False), CStr(Code)
     Next Code
@@ -624,7 +624,7 @@ Private Sub ReadFile(ByVal Path As String, ByRef Data() As Byte, ByRef Length As
 Closing:
     Message = Err.Description
     Close #F
-    Err.Raise vbObjectError + ERR_SETUP, SOURCE, Message
+    Err.Raise vbObjectError + ERR_SETUP, ERR_SOURCE, Message
 End Sub
 
 Private Function BaseName(ByVal Path As String) As String
@@ -1094,7 +1094,7 @@ Private Sub RecordFailure(ByVal RunId As String, ByVal Started As Date, ByVal Cl
         End If
     'Mark every result stale and the run failed
         MarkResults "STALE", RunId, Started
-        SetRun OPERATION, "FAILED", RunId, Started
+        SetRun OPERATION_NAME, "FAILED", RunId, Started
 
 End Sub
 
@@ -1171,13 +1171,13 @@ Private Sub CheckTable(ByVal Name As String, ByVal Data As Variant)
         Set Header = NamedRange(Name)
         Width = HeaderWidth(Header)
         If UBound(Data, 2) <> Width Then
-            Err.Raise vbObjectError + ERR_SETUP, SOURCE, _
+            Err.Raise vbObjectError + ERR_SETUP, ERR_SOURCE, _
                 Name & " has " & Width & " columns, not " & UBound(Data, 2)
         End If
     'Require every row to fit below the header
         Limit = RowLimit(Header)
         If UBound(Data, 1) > Limit - Header.Row Then
-            Err.Raise vbObjectError + ERR_CAPACITY, SOURCE, _
+            Err.Raise vbObjectError + ERR_CAPACITY, ERR_SOURCE, _
                 Name & " needs " & UBound(Data, 1) & " rows below row " & Header.Row & _
                 ", but the sheet ends at row " & Limit
         End If

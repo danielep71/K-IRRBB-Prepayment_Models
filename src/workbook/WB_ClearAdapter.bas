@@ -56,8 +56,8 @@ Option Explicit
 '------------------------------------------------------------------------------
 ' PRIVATE CONSTANTS
 '------------------------------------------------------------------------------
-    Private Const OPERATION         As String = "CLEAR"             'Operation name of the Log
-    Private Const SOURCE            As String = "WB_ClearAdapter"   'Error source
+    Private Const OPERATION_NAME         As String = "CLEAR"             'Operation name of the Log
+    Private Const ERR_SOURCE            As String = "WB_ClearAdapter"   'Error source
 
 '------------------------------------------------------------------------------
 ' PRIVATE STATE
@@ -120,12 +120,12 @@ Public Sub WB_ClearOutputs()
     'Clear, then show the outcome
         If WB_ClearOutputsSilent() = 0 Then
             MsgBox "Outputs cleared: " & NamedText("Run_ID") & ". Import, Reconciliation, " & _
-                "Parameters and Log are unchanged.", vbInformation, SOURCE
+                "Parameters and Log are unchanged.", vbInformation, ERR_SOURCE
         Else
-            MsgBox "Clear failed: " & mFailure, vbCritical, SOURCE
+            MsgBox "Clear failed: " & mFailure, vbCritical, ERR_SOURCE
         End If
     'Report a Log row that could not be written
-        If Len(mLogError) > 0 Then MsgBox "The Log row could not be written: " & mLogError, vbExclamation, SOURCE
+        If Len(mLogError) > 0 Then MsgBox "The Log row could not be written: " & mLogError, vbExclamation, ERR_SOURCE
 
 End Sub
 
@@ -204,7 +204,7 @@ Public Function WB_ClearOutputsSilent() As Long
     'Check every name before anything is written
         Stage = "names"
         CheckNames
-        RunId = NewRunId(OPERATION, Started)
+        RunId = NewRunId(OPERATION_NAME, Started)
 
 '------------------------------------------------------------------------------
 ' CLEAR TABLES
@@ -224,7 +224,7 @@ Public Function WB_ClearOutputsSilent() As Long
         Stage = "statuses"
         SetStatus "Findings", "STALE", RunId, Started
         MarkResults "STALE", RunId, Started
-        SetRun OPERATION, "CURRENT", RunId, Started
+        SetRun OPERATION_NAME, "CURRENT", RunId, Started
         Outcome = "CLEARED"
         Result = 0
 
@@ -234,7 +234,7 @@ Public Function WB_ClearOutputsSilent() As Long
 Finish:
     'Restore Excel and log the run, except after a names failure
         Restored = RestoreState(State)
-        If Stage <> "names" Then mLogError = AppendLog(OPERATION, RunId, Started, Outcome, Restored, FirstError)
+        If Stage <> "names" Then mLogError = AppendLog(OPERATION_NAME, RunId, Started, Outcome, Restored, FirstError)
     'Return the outcome
         WB_ClearOutputsSilent = Result
         Exit Function
@@ -428,6 +428,6 @@ Private Sub RecordFailure(ByVal RunId As String, ByVal Started As Date)
             SetStatus CStr(Sheet), "FAILED", RunId, Started
         Next Sheet
     'Mark the run failed
-        SetRun OPERATION, "FAILED", RunId, Started
+        SetRun OPERATION_NAME, "FAILED", RunId, Started
 
 End Sub

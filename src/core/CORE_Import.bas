@@ -37,15 +37,15 @@ Attribute VB_Name = "CORE_Import"
 Option Explicit
 Option Private Module
 
-Private Const LOANS As String = "loans.csv"
-Private Const PANEL As String = "loan_panel.csv"
-Private Const RATES As String = "market_rates.csv"
+Private Const LOANS_FILE As String = "loans.csv"
+Private Const PANEL_FILE As String = "loan_panel.csv"
+Private Const RATES_FILE As String = "market_rates.csv"
 Private Const LOANS_HEADER As String = "loan_id,segment,currency,origination_date,maturity_date,original_balance," & _
     "rate_type,fixed_until,reset_months,amortisation,payment_months,penalty_type,penalty_value,predecessor_id"
 Private Const PANEL_HEADER As String = "as_of_date,loan_id,balance,client_rate,scheduled_principal," & _
     "prepaid_principal,other_change,event"
 Private Const RATES_HEADER As String = "as_of_date,rate_id,currency,tenor_months,rate"
-Private Const CONTROLS As String = "Controls_Totals"
+Private Const CONTROLS_FILE As String = "Controls_Totals"
 'Reconciliation measures in the Controls_Totals column order (workbook contract, D12, D13).
 Private Const MEASURES As String = "loans,balance,scheduled_principal,prepaid_partial,prepaid_full,other_change," & _
     "full_count,full_balance,maturity_count,maturity_balance,default_count,default_balance," & _
@@ -186,9 +186,9 @@ End Function
 Private Sub LoadRows(ByRef LoansData() As Byte, ByVal LoansLength As Long, ByRef PanelData() As Byte, _
                      ByVal PanelLength As Long, ByRef RatesData() As Byte, ByVal RatesLength As Long)
     Dim I As Long
-    mLN = SplitFile(LoansData, LoansLength, LOANS, LOANS_HEADER, mLLine, mLF)
-    mPN = SplitFile(PanelData, PanelLength, PANEL, PANEL_HEADER, mPLine, mPF)
-    mRN = SplitFile(RatesData, RatesLength, RATES, RATES_HEADER, mRLine, mRF)
+    mLN = SplitFile(LoansData, LoansLength, LOANS_FILE, LOANS_HEADER, mLLine, mLF)
+    mPN = SplitFile(PanelData, PanelLength, PANEL_FILE, PANEL_HEADER, mPLine, mPF)
+    mRN = SplitFile(RatesData, RatesLength, RATES_FILE, RATES_HEADER, mRLine, mRF)
     ReDim mLOk(0 To mLN): ReDim mLOrig(0 To mLN): ReDim mLMat(0 To mLN): ReDim mLHasFixed(0 To mLN)
     ReDim mLFixed(0 To mLN): ReDim mLBal(0 To mLN)
     ReDim mPOk(0 To mPN): ReDim mPInside(0 To mPN): ReDim mPAsOf(0 To mPN): ReDim mPBal(0 To mPN)
@@ -377,7 +377,7 @@ Private Sub MarkWindow(ByVal WindowStart As Date, ByVal WindowEnd As Date)
             If mPAsOf(I) >= WindowStart And mPAsOf(I) <= WindowEnd Then
                 mPInside(I) = True
             Else
-                AddWarning PANEL, mPLine(I), "W04"
+                AddWarning PANEL_FILE, mPLine(I), "W04"
                 mOutside(2) = mOutside(2) + 1
             End If
         End If
@@ -387,7 +387,7 @@ Private Sub MarkWindow(ByVal WindowStart As Date, ByVal WindowEnd As Date)
             If mRAsOf(I) >= WindowStart And mRAsOf(I) <= WindowEnd Then
                 mRInside(I) = True
             Else
-                AddWarning RATES, mRLine(I), "W04"
+                AddWarning RATES_FILE, mRLine(I), "W04"
                 mOutside(3) = mOutside(3) + 1
             End If
         End If
@@ -535,12 +535,12 @@ Private Sub CheckHistory(ByVal Loan As Long, ByRef Rows() As Long, ByVal WindowE
                 End If
             End If
         End If
-        If mPOther(R) <> 0 Then AddWarning PANEL, mPLine(R), "W03"
-        If mPBal(R) > 0 And mPAsOf(R) > MaturityEnd Then AddWarning PANEL, mPLine(R), "W05"
+        If mPOther(R) <> 0 Then AddWarning PANEL_FILE, mPLine(R), "W03"
+        If mPBal(R) > 0 And mPAsOf(R) > MaturityEnd Then AddWarning PANEL_FILE, mPLine(R), "W05"
         If Prev > 0 And mPOk(R) Then
             Month = CORE_PreviousMonthEnd(mPAsOf(R))
             Do While Month > mPAsOf(Prev)
-                AddWarning PANEL, 0, "W01"    'at the missing month: line 0 (D16)
+                AddWarning PANEL_FILE, 0, "W01"    'at the missing month: line 0 (D16)
                 mGaps.Add mPF(R)(P_ID) & SEP & CORE_IsoDate(Month)
                 Month = CORE_PreviousMonthEnd(Month)
             Loop
@@ -548,7 +548,7 @@ Private Sub CheckHistory(ByVal Loan As Long, ByRef Rows() As Long, ByVal WindowE
         If InStr(1, TERMINAL, "|" & Ev & "|", vbBinaryCompare) > 0 Then TerminalSeen = True
         Prev = R
     Next I
-    If Prev > 0 And Not TerminalSeen And mPAsOf(Prev) < WindowEnd Then AddWarning PANEL, mPLine(Prev), "W02"
+    If Prev > 0 And Not TerminalSeen And mPAsOf(Prev) < WindowEnd Then AddWarning PANEL_FILE, mPLine(Prev), "W02"
 End Sub
 
 Private Function EventConsistent(ByVal Ev As String, ByVal R As Long, ByVal HasOpening As Boolean, _
@@ -640,7 +640,7 @@ Private Sub CheckSuccessors(ByVal Register As Collection, ByVal WindowStart As D
                Or Abs(mLBal(S) - Transferred) > mTolerance Then
                 FailPanel I, "E16"
             ElseIf mLF(S)(L_SEGMENT) <> mLF(J)(L_SEGMENT) Then
-                AddWarning LOANS, mLLine(S), "W06"
+                AddWarning LOANS_FILE, mLLine(S), "W06"
             End If
         End If
     Next Item
@@ -675,7 +675,7 @@ Private Sub CheckExtracts(ByVal WindowStart As Date, ByVal WindowEnd As Date)
     Month = CORE_MonthEnd(WindowStart)
     Do While Month <= WindowEnd
         If Lookup(Present, "d" & CLng(Month), True) = 0 Then
-            AddError PANEL, 0, "E12"
+            AddError PANEL_FILE, 0, "E12"
             mMissing.Add CORE_IsoDate(Month)
         End If
         If Month >= WindowEnd Then Exit Do    'never build the month after 9999-12
@@ -879,7 +879,7 @@ Private Sub AddKey(ByVal Keys As Collection, ByRef AllKeys() As String, ByRef N 
 End Sub
 
 Private Sub Differ(ByVal Line As Long, ByVal Key As String, ByVal Measure As String)
-    AddError CONTROLS, Line, "E17"
+    AddError CONTROLS_FILE, Line, "E17"
     mDifferences.Add CStr(Line) & SEP & Key & SEP & Measure
 End Sub
 
@@ -898,7 +898,7 @@ Private Function CountRows() As Collection
     For I = 1 To mLN
         If mLOk(I) Then Accepted = Accepted + 1
     Next I
-    Out.Add Join(Array(LOANS, CStr(mRead(1)), CStr(Accepted), "0", CStr(Accepted)), SEP)
+    Out.Add Join(Array(LOANS_FILE, CStr(mRead(1)), CStr(Accepted), "0", CStr(Accepted)), SEP)
     Accepted = 0
     Set Distinct = New Collection
     For I = 1 To mPN
@@ -907,12 +907,12 @@ Private Function CountRows() As Collection
             If Lookup(Distinct, mPF(I)(P_ID)) = 0 Then Distinct.Add I, KeyOf(mPF(I)(P_ID))
         End If
     Next I
-    Out.Add Join(Array(PANEL, CStr(mRead(2)), CStr(Accepted), CStr(mOutside(2)), CStr(Distinct.Count)), SEP)
+    Out.Add Join(Array(PANEL_FILE, CStr(mRead(2)), CStr(Accepted), CStr(mOutside(2)), CStr(Distinct.Count)), SEP)
     Accepted = 0
     For I = 1 To mRN
         If mROk(I) And mRInside(I) Then Accepted = Accepted + 1
     Next I
-    Out.Add Join(Array(RATES, CStr(mRead(3)), CStr(Accepted), CStr(mOutside(3)), ""), SEP)
+    Out.Add Join(Array(RATES_FILE, CStr(mRead(3)), CStr(Accepted), CStr(mOutside(3)), ""), SEP)
     Set CountRows = Out
 End Function
 
@@ -923,21 +923,21 @@ End Function
 Private Sub FailLoan(ByVal I As Long, ByVal Code As String)
     If mLOk(I) Then
         mLOk(I) = False
-        AddError LOANS, mLLine(I), Code
+        AddError LOANS_FILE, mLLine(I), Code
     End If
 End Sub
 
 Private Sub FailPanel(ByVal I As Long, ByVal Code As String)
     If mPOk(I) Then
         mPOk(I) = False
-        AddError PANEL, mPLine(I), Code
+        AddError PANEL_FILE, mPLine(I), Code
     End If
 End Sub
 
 Private Sub FailRate(ByVal I As Long, ByVal Code As String)
     If mROk(I) Then
         mROk(I) = False
-        AddError RATES, mRLine(I), Code
+        AddError RATES_FILE, mRLine(I), Code
     End If
 End Sub
 
@@ -976,9 +976,9 @@ End Function
 
 Private Function FileRank(ByVal FileName As String) As Long
     Select Case FileName
-        Case LOANS: FileRank = 1
-        Case PANEL: FileRank = 2
-        Case RATES: FileRank = 3
+        Case LOANS_FILE: FileRank = 1
+        Case PANEL_FILE: FileRank = 2
+        Case RATES_FILE: FileRank = 3
         Case Else: FileRank = 4
     End Select
 End Function

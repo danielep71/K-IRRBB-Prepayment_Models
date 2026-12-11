@@ -53,7 +53,7 @@ Option Explicit
 '------------------------------------------------------------------------------
 ' PRIVATE CONSTANTS
 '------------------------------------------------------------------------------
-    Private Const SOURCE            As String = "PREPAY_Dataset"    'Error source of the register
+    Private Const ERR_SOURCE            As String = "PREPAY_Dataset"    'Error source of the register
 
     'Error numbers
     Private Const ERR_ARGUMENT          As Long = 1002              'Argument of the wrong form
@@ -362,7 +362,7 @@ ErrorHandler:
         On Error GoTo 0
     'Report a missing prepared dataset with the facade error
         If ErrorNumber = vbObjectError + ERR_CORE_NOT_STAGED Then
-            Err.Raise vbObjectError + ERR_NOT_PREPARED, SOURCE, _
+            Err.Raise vbObjectError + ERR_NOT_PREPARED, ERR_SOURCE, _
                 "No validated import to commit"
         End If
     'Pass any other error on unchanged
@@ -898,6 +898,6 @@ Private Sub Fail(ByVal Message As String)
 ' RAISE
 '------------------------------------------------------------------------------
     'Raise the facade argument error
-        Err.Raise vbObjectError + ERR_ARGUMENT, SOURCE, Message
+        Err.Raise vbObjectError + ERR_ARGUMENT, ERR_SOURCE, Message
 
 End Sub

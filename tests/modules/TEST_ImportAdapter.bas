@@ -66,7 +66,7 @@ Option Private Module
     Private Const CASE_ID       As String = "DATA-REJECT-01"        'Case of the register
     Private Const SEP           As String = "; "                    'Row separator of table text
     Private Const RUN_STAMP     As Long = 21                        'Length of CLEAR-yyyymmdd-hhnnss
-    Private Const SOURCE        As String = "TEST_ImportAdapter"    'Error source
+    Private Const ERR_SOURCE        As String = "TEST_ImportAdapter"    'Error source
 
 '------------------------------------------------------------------------------
 ' PRIVATE STATE
@@ -167,7 +167,7 @@ SafeExit:
         RestoreInputs Saved
     'Report a failed step
         If Len(Failure) > 0 Then
-            Err.Raise vbObjectError + 6, SOURCE, _
+            Err.Raise vbObjectError + 6, ERR_SOURCE, _
                 Failure
         End If
         Exit Sub
@@ -267,7 +267,7 @@ SafeExit:
         RestoreInputs Saved
     'Report a failed step
         If Len(Failure) > 0 Then
-            Err.Raise vbObjectError + 6, SOURCE, _
+            Err.Raise vbObjectError + 6, ERR_SOURCE, _
                 Failure
         End If
         Exit Sub

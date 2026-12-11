@@ -197,6 +197,37 @@ class Fixtures(unittest.TestCase):
         self.assertIn('TEST_Fixtures', [c.name for c in committed])
 
 
+class NameCasing(unittest.TestCase):
+    """The VBE keeps one casing per name, so a build may spell each name only one way."""
+
+    def test_two_spellings_are_rejected(self) -> None:
+        errors = components.case_errors({'src/core/CORE_A.bas': 'Private Const CONTROLS As String = "x"\n',
+                                         'src/core/CORE_B.bas': 'Dim Controls As Collection\n'})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn('CONTROLS (CORE_A) and Controls (CORE_B)', errors[0])
+        self.assertTrue(components.case_errors({'a.bas': 'x = Err.Source\ny = SOURCE\n'}))
+
+    def test_strings_comments_and_literals_are_ignored(self) -> None:
+        text = ('Attribute VB_Name = "CORE_A"\nDim Controls As Long\nx = "controls ""CONTROLS"""  \'CONTROLS\n'
+                'Rem controls\ny = &HFF + &hff + 1E5 + 1e5\nControls = 1 \' Controls\n')
+        self.assertEqual(components.case_errors({'src/core/CORE_A.bas': text}), [])
+
+    def test_every_build_spells_each_name_one_way(self) -> None:
+        files = {path.relative_to(ROOT).as_posix(): path.read_text(encoding='ascii')
+                 for folder in components.SOURCES for path in (ROOT / folder).glob('*.*')}
+        data = {path.relative_to(ROOT).as_posix(): path.read_bytes()
+                for folder in (vba_fixtures.FIXTURES, vba_fixtures.EXPECTED)
+                for path in (ROOT / folder).rglob('*') if path.is_file()}
+        for build in layout.BUILDS:
+            found, errors = components.collect(build, files)
+            self.assertEqual(errors, [], build)
+            texts = {c.path: files[c.path] for c in found}
+            if build == layout.TEST:
+                texts.update({f'generated/{name}.bas': text
+                              for name, text in vba_fixtures.generate(data, '0' * 40).items()})
+            self.assertEqual(components.case_errors(texts), [], build)
+
+
 class Stage(unittest.TestCase):
     def test_stage_test_build_adds_fixture_modules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

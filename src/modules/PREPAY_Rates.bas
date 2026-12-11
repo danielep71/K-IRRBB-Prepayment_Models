@@ -23,7 +23,7 @@ Attribute VB_Name = "PREPAY_Rates"
 Option Explicit
 
 Private Const ERR_RANGE As Long = 1001
-Private Const SOURCE As String = "PREPAY_Rates"
+Private Const ERR_SOURCE As String = "PREPAY_Rates"
 
 Public Function PREPAY_CprFromSmm(ByVal Smm As Double) As Double
     'CPR = 1 - (1 - SMM)^12 for a monthly rate Smm in [0, 1].
@@ -40,7 +40,7 @@ End Function
 Private Sub CheckRate(ByVal Value As Double, ByVal Name As String)
     'NaN fails every comparison, so test for the valid range positively.
     If Not (Value >= 0# And Value <= 1#) Then
-        Err.Raise vbObjectError + ERR_RANGE, SOURCE, _
+        Err.Raise vbObjectError + ERR_RANGE, ERR_SOURCE, _
                   Name & " must be a decimal rate in [0, 1]; got " & CStr(Value)
     End If
 End Sub
