@@ -74,9 +74,9 @@ Option Explicit
 '------------------------------------------------------------------------------
 ' PRIVATE CONSTANTS
 '------------------------------------------------------------------------------
-    Private Const OPERATION_NAME         As String = "IMPORT"            'Operation name of the Log
+    Private Const OPERATION_NAME    As String = "IMPORT"            'Operation name of the Log
     Private Const MAX_FINDING_ROWS  As Long = 100000                'Findings_Rows limit (W4)
-    Private Const ERR_SOURCE            As String = "WB_ImportAdapter"  'Error source
+    Private Const ERR_SOURCE        As String = "WB_ImportAdapter"  'Error source
 
     'Error numbers
     Private Const ERR_SETUP         As Long = 1401                  'Workbook setup or file error
@@ -183,8 +183,10 @@ Public Sub WB_Import()
 '------------------------------------------------------------------------------
 ' READ FILES
 '------------------------------------------------------------------------------
+    'Send only a read failure to the error handler; armed here, not in
+    'INITIALIZE, because only the reads may end in Unreadable
+        On Error GoTo Unreadable    ' style-ignore: OnErrorInit
     'Read the three files whole; any failure changes nothing
-        On Error GoTo Unreadable
         ReadFile Paths(0), LoansData, LoansLength
         ReadFile Paths(1), PanelData, PanelLength
         ReadFile Paths(2), RatesData, RatesLength
@@ -561,79 +563,391 @@ End Function
 '
 
 Private Function ControlLines() As Variant
-    'The Controls_Totals table as lines, header first: every row from the
-    'header down to the last row with a value, its cells joined with commas.
-    'A cell holding a number or date instead of text becomes "?", which no
-    'rule accepts, so its row is invalid (W11).
-    Dim Header As Range, Width As Long, Last As Long, Lines() As String, I As Long, J As Long, Line As String
-    Set Header = NamedRange("Controls_Totals")
-    Width = HeaderWidth(Header)
-    Last = LastRow(Header, Width)
-    ReDim Lines(1 To Last - Header.Row + 1)
-    For I = 0 To Last - Header.Row
-        Line = ""
-        For J = 0 To Width - 1
-            If J > 0 Then Line = Line & ","
-            Line = Line & CellText(Header.Offset(I, J), True)
-        Next J
-        Lines(I + 1) = Line
-    Next I
-    ControlLines = Lines
+
+'
+'------------------------------------------------------------------------------
+'                       READ THE CONTROL TOTALS AS LINES
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the Controls_Totals table as lines in the file format, header
+'   first
+'
+' WHY THIS EXISTS
+'   The core reads control totals as text lines, so the cells of each row
+'   are joined with commas
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   1-based array of lines: every row from the header down to the last row
+'   with a value, its cells joined with commas
+'
+' BEHAVIOR
+'   A cell holding a number or date instead of text becomes "?", which no
+'   rule accepts, so its row is invalid (W11)
+'
+' ERROR POLICY
+'   None of its own; an error of NamedRange propagates
+'
+' DEPENDENCIES
+'   NamedRange, HeaderWidth, LastRow, CellText
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "WB_ImportAdapter.ControlLines"
+
+    Dim Header              As Range        'Header cell of Controls_Totals
+    Dim Width               As Long         'Columns of the table
+    Dim Last                As Long         'Last row with a value
+    Dim Lines()             As String       'Lines being built
+    Dim I                   As Long         'Row offset from the header
+    Dim J                   As Long         'Column offset from the header
+    Dim Line                As String       'Line being built
+
+'------------------------------------------------------------------------------
+' LOCATE TABLE
+'------------------------------------------------------------------------------
+    'Find the table and its last row with a value
+        Set Header = NamedRange("Controls_Totals")
+        Width = HeaderWidth(Header)
+        Last = LastRow(Header, Width)
+
+'------------------------------------------------------------------------------
+' BUILD LINES
+'------------------------------------------------------------------------------
+    'Join the cells of each row with commas, marking non-text cells
+        ReDim Lines(1 To Last - Header.Row + 1)
+        For I = 0 To Last - Header.Row
+            Line = vbNullString
+            For J = 0 To Width - 1
+                If J > 0 Then Line = Line & ","
+                Line = Line & CellText(Header.Offset(I, J), True)
+            Next J
+            Lines(I + 1) = Line
+        Next I
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Return the lines
+        ControlLines = Lines
+
 End Function
 
 Private Function ReadSettings() As Collection
-    'The run settings the import uses or records, keyed by code, as typed; a
-    'number or date value stops the operation (W11).
-    Dim Code As Variant, Cell As Range, Out As Collection
-    Set Out = New Collection
-    For Each Code In SettingCodes()
-        Set Cell = NamedRange("cfg_" & Code)
-        If Not IsEmpty(Cell.Value) And VarType(Cell.Value) <> vbString Then
-            Err.Raise vbObjectError + ERR_SETUP, ERR_SOURCE, Code & " must be text in the file format (W11)"
-        End If
-        Out.Add CellText(Cell, False), CStr(Code)
-    Next Code
-    Set ReadSettings = Out
+
+'
+'------------------------------------------------------------------------------
+'                            READ THE RUN SETTINGS
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the run settings the import uses or records, keyed by code, as
+'   typed
+'
+' WHY THIS EXISTS
+'   Settings are read as text in the file format, so nothing depends on the
+'   host locale (W11)
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   Collection of setting texts, keyed by setting code
+'
+' BEHAVIOR
+'   Reads the cell cfg_<code> of each code of SettingCodes
+'
+' ERROR POLICY
+'   Raises vbObjectError + 1401 when a value is a number or a date, which
+'   stops the operation
+'
+' DEPENDENCIES
+'   SettingCodes, NamedRange, CellText
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "WB_ImportAdapter.ReadSettings"
+
+    Dim Code                As Variant      'A setting code
+    Dim Cell                As Range        'Cell of the setting
+    Dim Out                 As Collection   'Settings being read
+
+'------------------------------------------------------------------------------
+' READ SETTINGS
+'------------------------------------------------------------------------------
+    'Read each setting as text, rejecting a number or a date
+        Set Out = New Collection
+        For Each Code In SettingCodes()
+            Set Cell = NamedRange("cfg_" & Code)
+            If Not IsEmpty(Cell.Value) And VarType(Cell.Value) <> vbString Then
+                Err.Raise vbObjectError + ERR_SETUP, ERR_SOURCE, Code & " must be text in the file format (W11)"
+            End If
+            Out.Add CellText(Cell, False), CStr(Code)
+        Next Code
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Return the settings
+        Set ReadSettings = Out
+
 End Function
 
 Private Function SettingCodes() As Variant
-    SettingCodes = Array("data_window_start", "data_window_end", "segment_list", "currency_allowlist", _
-                         "refi_curve_series", "timely_reporting_attested")
+
+'
+'------------------------------------------------------------------------------
+'                            LIST THE SETTING CODES
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the codes of the run settings the import uses or records
+'
+' WHY THIS EXISTS
+'   ReadSettings and Lineage use the same list, in the same order
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   0-based array of setting codes, without the cfg_ prefix
+'
+' BEHAVIOR
+'   Constant list
+'
+' ERROR POLICY
+'   None
+'
+' DEPENDENCIES
+'   None
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Return the codes
+        SettingCodes = Array("data_window_start", "data_window_end", "segment_list", "currency_allowlist", _
+            "refi_curve_series", "timely_reporting_attested")
+
 End Function
 
 Private Function Attested() As Boolean
-    On Error Resume Next
-    Attested = (CellText(NamedRange("cfg_timely_reporting_attested"), True) = "Y")
+
+'
+'------------------------------------------------------------------------------
+'                       CHECK THE TIMELINESS ATTESTATION
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns True when cfg_timely_reporting_attested holds Y
+'
+' WHY THIS EXISTS
+'   An import may start only once timely reporting is attested
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   True when the setting is the text Y
+'
+' BEHAVIOR
+'   Reads the setting as text, marking a non-text value
+'
+' ERROR POLICY
+'   Any error reads as not attested
+'
+' DEPENDENCIES
+'   NamedRange, CellText
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' INITIALIZE
+'------------------------------------------------------------------------------
+    'Read any error as not attested
+        On Error Resume Next
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Compare the setting with Y
+        Attested = (CellText(NamedRange("cfg_timely_reporting_attested"), True) = "Y")
+
 End Function
 
 Private Sub ReadFile(ByVal Path As String, ByRef Data() As Byte, ByRef Length As Long)
-    'The whole file, opened read-only and shared; closed on every path.
-    Dim F As Integer, Message As String
-    F = FreeFile
-    Open Path For Binary Access Read Shared As #F
-    On Error GoTo Closing
-    Length = LOF(F)
-    If Length = 0 Then
-        ReDim Data(0 To 0)
-    Else
-        ReDim Data(0 To Length - 1)
-        Get #F, , Data
-    End If
-    Close #F
-    Exit Sub
+
+'
+'------------------------------------------------------------------------------
+'                              READ A FILE WHOLE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Reads the whole file at Path, opened read-only and shared
+'
+' WHY THIS EXISTS
+'   The import reads each selected file whole and never writes it (W10)
+'
+' INPUTS
+'   Path
+'     Full path of the file
+'
+'   Data
+'     Receives the bytes, 0-based; one zero byte for an empty file
+'
+'   Length
+'     Receives the number of bytes
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   Opens the file, reads its length and bytes, and closes it on every path
+'
+' ERROR POLICY
+'   An open failure propagates; a read failure closes the file and raises
+'   vbObjectError + 1401 with the description of the failure
+'
+' DEPENDENCIES
+'   None
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "WB_ImportAdapter.ReadFile"
+
+    Dim F                   As Integer      'File number
+    Dim Message             As String       'Description of a read failure
+
+'------------------------------------------------------------------------------
+' OPEN FILE
+'------------------------------------------------------------------------------
+    'Open the file read-only and shared; an open failure propagates
+        F = FreeFile
+        Open Path For Binary Access Read Shared As #F
+    'Close the file on a read failure; armed after the open, not in
+    'INITIALIZE, so that the handler only closes a file that is open
+        On Error GoTo Closing    ' style-ignore: OnErrorInit
+
+'------------------------------------------------------------------------------
+' READ FILE
+'------------------------------------------------------------------------------
+    'Read the length and the bytes
+        Length = LOF(F)
+        If Length = 0 Then
+            ReDim Data(0 To 0)
+        Else
+            ReDim Data(0 To Length - 1)
+            Get #F, , Data
+        End If
+
+'------------------------------------------------------------------------------
+' EXIT PROCEDURE
+'------------------------------------------------------------------------------
+    'Close the file
+        Close #F
+        Exit Sub
+
+'------------------------------------------------------------------------------
+' ERROR HANDLER
+'------------------------------------------------------------------------------
 Closing:
-    Message = Err.Description
-    Close #F
-    Err.Raise vbObjectError + ERR_SETUP, ERR_SOURCE, Message
+    'Capture the error description
+        Message = Err.Description
+    'Close the file and raise the read failure
+        Close #F
+        Err.Raise vbObjectError + ERR_SETUP, ERR_SOURCE, Message
+
 End Sub
 
 Private Function BaseName(ByVal Path As String) As String
-    'The name without directory, for any of the separators \ / :.
-    Dim I As Long
-    For I = Len(Path) To 1 Step -1
-        If InStr(1, "\/:", Mid$(Path, I, 1), vbBinaryCompare) > 0 Then Exit For
-    Next I
-    BaseName = Mid$(Path, I + 1)
+
+'
+'------------------------------------------------------------------------------
+'                         TAKE THE FILE NAME OF A PATH
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the name of the file without its directory
+'
+' WHY THIS EXISTS
+'   The lineage records file names; no directory path is kept (W10)
+'
+' INPUTS
+'   Path
+'     Path of a file
+'
+' RETURNS
+'   The text after the last \, / or :, or Path when it has none
+'
+' BEHAVIOR
+'   Scans Path from the end for a separator
+'
+' ERROR POLICY
+'   None
+'
+' DEPENDENCIES
+'   None
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "WB_ImportAdapter.BaseName"
+
+    Dim I                   As Long         'Position in Path
+
+'------------------------------------------------------------------------------
+' FIND SEPARATOR
+'------------------------------------------------------------------------------
+    'Find the last separator, or 0 when there is none
+        For I = Len(Path) To 1 Step -1
+            If InStr(1, "\/:", Mid$(Path, I, 1), vbBinaryCompare) > 0 Then Exit For
+        Next I
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Return the text after it
+        BaseName = Mid$(Path, I + 1)
+
 End Function
 
 '
@@ -774,80 +1088,332 @@ Private Sub BuildFindings(ByRef Found As Variant, ByRef Summary As Variant)
 
 End Sub
 
-Private Sub AddFinding(ByRef Found() As Variant, ByRef K As Long, ByVal Counts As Collection, ByVal Code As String, _
-                       ByVal File As String, ByVal Line As String, ByVal Key As String, ByVal Message As String)
-    Dim Count As Long
-    On Error Resume Next
-    Count = Counts.Item(Code)
-    If Count > 0 Then Counts.Remove Code
-    On Error GoTo 0
-    Counts.Add Count + 1, Code
-    If K >= MAX_FINDING_ROWS Then Exit Sub
-    K = K + 1
-    Found(K, 1) = Code
-    Found(K, 2) = File
-    Found(K, 3) = Line
-    Found(K, 4) = Key
-    Found(K, 5) = Message
+Private Sub AddFinding( _
+    ByRef Found() As Variant, _
+    ByRef K As Long, _
+    ByVal Counts As Collection, _
+    ByVal Code As String, _
+    ByVal File As String, _
+    ByVal Line As String, _
+    ByVal Key As String, _
+    ByVal Message As String)
+'
+'------------------------------------------------------------------------------
+'                                ADD A FINDING
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Counts a finding by code and adds its row while the rows are below
+'   MAX_FINDING_ROWS
+'
+' WHY THIS EXISTS
+'   Findings_Rows is capped (W4), but Findings_Summary counts every finding
+'
+' INPUTS
+'   Found
+'     Rows of Findings_Rows being built
+'
+'   K
+'     Rows filled in Found; increased when the row is added
+'
+'   Counts
+'     Count of findings by code; updated
+'
+'   Code
+'     Code of the finding
+'
+'   File
+'     File of the finding
+'
+'   Line
+'     Line of the finding, as text
+'
+'   Key
+'     Key of the finding, or empty
+'
+'   Message
+'     Message of the finding
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   Adds one to the count of Code, then adds the row unless K has reached
+'   MAX_FINDING_ROWS
+'
+' ERROR POLICY
+'   A code not yet counted reads as count 0
+'
+' DEPENDENCIES
+'   None
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "WB_ImportAdapter.AddFinding"
+
+    Dim Count               As Long         'Findings of the code so far
+
+'------------------------------------------------------------------------------
+' INITIALIZE
+'------------------------------------------------------------------------------
+    'Read a code not yet counted as count 0
+        On Error Resume Next
+
+'------------------------------------------------------------------------------
+' COUNT FINDING
+'------------------------------------------------------------------------------
+    'Take the count of the code out of the collection
+        Count = Counts.Item(Code)
+        If Count > 0 Then Counts.Remove Code
+        On Error GoTo 0
+    'Store the count plus one
+        Counts.Add Count + 1, Code
+
+'------------------------------------------------------------------------------
+' ADD ROW
+'------------------------------------------------------------------------------
+    'Stop at the row limit
+        If K >= MAX_FINDING_ROWS Then Exit Sub
+    'Add the row
+        K = K + 1
+        Found(K, 1) = Code
+        Found(K, 2) = File
+        Found(K, 3) = Line
+        Found(K, 4) = Key
+        Found(K, 5) = Message
+
 End Sub
 
 Private Function SummaryRows(ByVal Counts As Collection) As Variant
-    'code, severity, count for every code found, in code order.
-    Dim Codes As Variant, Code As Variant, Out() As Variant, N As Long, Count As Long, I As Long
-    SummaryRows = Empty
-    Codes = Split("E01 E02 E03 E04 E05 E06 E07 E08 E09 E10 E11 E12 E13 E14 E15 E16 E17 " & _
-                  "W01 W02 W03 W04 W05 W06", " ")
-    If Counts.Count = 0 Then Exit Function
-    ReDim Out(1 To Counts.Count, 1 To 3)
-    For Each Code In Codes
-        Count = 0
-        On Error Resume Next
-        Count = Counts.Item(CStr(Code))
-        On Error GoTo 0
-        If Count > 0 Then
-            N = N + 1
-            Out(N, 1) = Code
-            Out(N, 2) = IIf(Left$(Code, 1) = "E", "ERROR", "WARNING")
-            Out(N, 3) = CStr(Count)
-        End If
-    Next Code
-    SummaryRows = Out
+
+'
+'------------------------------------------------------------------------------
+'                          BUILD THE FINDINGS SUMMARY
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the rows of Findings_Summary from the counts by code
+'
+' WHY THIS EXISTS
+'   Findings_Summary lists every code found, in code order
+'
+' INPUTS
+'   Counts
+'     Count of findings by code
+'
+' RETURNS
+'   1-based (n x 3) array of code, severity and count, in code order;
+'   Empty when Counts is empty
+'
+' BEHAVIOR
+'   Walks E01 to E17 and W01 to W06 and adds a row for each code counted
+'
+' ERROR POLICY
+'   A code not counted reads as count 0
+'
+' DEPENDENCIES
+'   None
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "WB_ImportAdapter.SummaryRows"
+
+    Dim Codes               As Variant      'Every code, in code order
+    Dim Code                As Variant      'A code
+    Dim Out()               As Variant      'Rows being built
+    Dim N                   As Long         'Rows filled in Out
+    Dim Count               As Long         'Findings of a code
+    Dim I                   As Long         'Unused counter
+
+'------------------------------------------------------------------------------
+' INITIALIZE
+'------------------------------------------------------------------------------
+    'Return Empty without findings
+        SummaryRows = Empty
+        Codes = Split("E01 E02 E03 E04 E05 E06 E07 E08 E09 E10 E11 E12 E13 E14 E15 E16 E17 " & _
+            "W01 W02 W03 W04 W05 W06", " ")
+        If Counts.Count = 0 Then Exit Function
+
+'------------------------------------------------------------------------------
+' BUILD ROWS
+'------------------------------------------------------------------------------
+    'Add a row for each code counted, in code order
+        ReDim Out(1 To Counts.Count, 1 To 3)
+        For Each Code In Codes
+            Count = 0
+            On Error Resume Next
+            Count = Counts.Item(CStr(Code))
+            On Error GoTo 0
+            If Count > 0 Then
+                N = N + 1
+                Out(N, 1) = Code
+                Out(N, 2) = IIf(Left$(Code, 1) = "E", "ERROR", "WARNING")
+                Out(N, 3) = CStr(Count)
+            End If
+        Next Code
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Return the rows
+        SummaryRows = Out
+
 End Function
 
 Private Function CodeMessage(ByVal Code As String) As String
-    'The rule of each code, as worded in the data contract.
-    Select Case Code
-        Case "E01": CodeMessage = "Header or field count does not match, or a non-ASCII character"
-        Case "E02": CodeMessage = "Invalid ISO date, or as_of_date not a month end"
-        Case "E03": CodeMessage = "A required field is empty, or a field that must be empty is not"
-        Case "E04": CodeMessage = "Value cannot be parsed or is out of range"
-        Case "E05": CodeMessage = "Duplicate key"
-        Case "E06": CodeMessage = "Unknown code"
-        Case "E07": CodeMessage = "Currency not in the run allowlist"
-        Case "E08": CodeMessage = "Unknown loan_id or predecessor_id, or market series currency or tenor differs"
-        Case "E09": CodeMessage = "Negative balance, scheduled or prepaid principal"
-        Case "E10": CodeMessage = "Row dated after the loan's terminal event"
-        Case "E11": CodeMessage = "Inconsistent dates"
-        Case "E12": CodeMessage = "Missing extract: no panel rows at this month end"
-        Case "E13": CodeMessage = "Balance identity broken"
-        Case "E14": CodeMessage = "Event inconsistent with its required flows or dates"
-        Case "E15": CodeMessage = "Prepayment above exposure"
-        Case "E16": CodeMessage = "RENEG successor mismatch"
-        Case "E17": CodeMessage = "Control-total mismatch"
-        Case "W01": CodeMessage = "Gap: loan missing in a month between its first and last row"
-        Case "W02": CodeMessage = "Censored disappearance: loan stops before the window end without a terminal event"
-        Case "W03": CodeMessage = "Non-zero other_change"
-        Case "W04": CodeMessage = "Row outside the data window; excluded and counted"
-        Case "W05": CodeMessage = "Past maturity: positive balance after the month end of maturity_date"
-        Case "W06": CodeMessage = "Segment change at RENEG"
-        Case Else: CodeMessage = "Unknown finding"
-    End Select
+
+'
+'------------------------------------------------------------------------------
+'                           WORD THE RULE OF A CODE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the rule of each finding code, as worded in the data contract
+'
+' WHY THIS EXISTS
+'   Findings_Rows shows the rule next to each code
+'
+' INPUTS
+'   Code
+'     Finding code, E01 to E17 or W01 to W06
+'
+' RETURNS
+'   The rule of the code; "Unknown finding" for any other code
+'
+' BEHAVIOR
+'   Constant lookup
+'
+' ERROR POLICY
+'   None
+'
+' DEPENDENCIES
+'   None
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Pick the rule of the code
+        Select Case Code
+            Case "E01"
+                CodeMessage = "Header or field count does not match, or a non-ASCII character"
+            Case "E02"
+                CodeMessage = "Invalid ISO date, or as_of_date not a month end"
+            Case "E03"
+                CodeMessage = "A required field is empty, or a field that must be empty is not"
+            Case "E04"
+                CodeMessage = "Value cannot be parsed or is out of range"
+            Case "E05"
+                CodeMessage = "Duplicate key"
+            Case "E06"
+                CodeMessage = "Unknown code"
+            Case "E07"
+                CodeMessage = "Currency not in the run allowlist"
+            Case "E08"
+                CodeMessage = "Unknown loan_id or predecessor_id, or market series currency or tenor differs"
+            Case "E09"
+                CodeMessage = "Negative balance, scheduled or prepaid principal"
+            Case "E10"
+                CodeMessage = "Row dated after the loan's terminal event"
+            Case "E11"
+                CodeMessage = "Inconsistent dates"
+            Case "E12"
+                CodeMessage = "Missing extract: no panel rows at this month end"
+            Case "E13"
+                CodeMessage = "Balance identity broken"
+            Case "E14"
+                CodeMessage = "Event inconsistent with its required flows or dates"
+            Case "E15"
+                CodeMessage = "Prepayment above exposure"
+            Case "E16"
+                CodeMessage = "RENEG successor mismatch"
+            Case "E17"
+                CodeMessage = "Control-total mismatch"
+            Case "W01"
+                CodeMessage = "Gap: loan missing in a month between its first and last row"
+            Case "W02"
+                CodeMessage = "Censored disappearance: loan stops before the window end without a terminal event"
+            Case "W03"
+                CodeMessage = "Non-zero other_change"
+            Case "W04"
+                CodeMessage = "Row outside the data window; excluded and counted"
+            Case "W05"
+                CodeMessage = "Past maturity: positive balance after the month end of maturity_date"
+            Case "W06"
+                CodeMessage = "Segment change at RENEG"
+            Case Else
+                CodeMessage = "Unknown finding"
+        End Select
+
 End Function
 
 Private Function FirstFinding() As String
-    Dim Errors As Variant
-    Errors = PREPAY_ImportResult("errors")
-    If RowCount(Errors) > 0 Then FirstFinding = Errors(1, 3) & " " & Errors(1, 1) & " line " & Errors(1, 2)
+
+'
+'------------------------------------------------------------------------------
+'                           DESCRIBE THE FIRST ERROR
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the first error of the last validation as code, file and line
+'
+' WHY THIS EXISTS
+'   The Log row of a rejected import records its first error
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   "<code> <file> line <line>", or "" when there is no error
+'
+' BEHAVIOR
+'   Reads the errors of the last validation
+'
+' ERROR POLICY
+'   None of its own; a facade error propagates
+'
+' DEPENDENCIES
+'   PREPAY_ImportResult, RowCount
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "WB_ImportAdapter.FirstFinding"
+
+    Dim Errors              As Variant      'Errors of the last validation
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Describe the first error, if any
+        Errors = PREPAY_ImportResult("errors")
+        If RowCount(Errors) > 0 Then FirstFinding = Errors(1, 3) & " " & Errors(1, 1) & " line " & Errors(1, 2)
+
 End Function
 
 Private Function DatasetTables( _
@@ -1022,9 +1588,57 @@ Private Function Lineage( _
 End Function
 
 Private Sub AddItem(ByRef Out() As Variant, ByRef N As Long, ByVal Item As String, ByVal Value As String)
-    N = N + 1
-    Out(N, 1) = Item
-    Out(N, 2) = Value
+
+'
+'------------------------------------------------------------------------------
+'                              ADD A LINEAGE ITEM
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Adds one item and its value as the next row of Out
+'
+' WHY THIS EXISTS
+'   Lineage builds Import_Lineage one item at a time
+'
+' INPUTS
+'   Out
+'     Rows of Import_Lineage being built
+'
+'   N
+'     Rows filled in Out; increased by one
+'
+'   Item
+'     Name of the item
+'
+'   Value
+'     Value of the item, as text
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   Writes the item and value in the row after the last filled one
+'
+' ERROR POLICY
+'   None
+'
+' DEPENDENCIES
+'   None
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' ADD ROW
+'------------------------------------------------------------------------------
+    'Fill the next row
+        N = N + 1
+        Out(N, 1) = Item
+        Out(N, 2) = Value
+
 End Sub
 
 Private Sub RecordFailure(ByVal RunId As String, ByVal Started As Date, ByVal ClearFindings As Boolean)
@@ -1263,9 +1877,94 @@ Private Sub CheckNames()
 End Sub
 
 Private Function RowCount(ByVal Table As Variant) As Long
-    If Not IsEmpty(Table) Then RowCount = UBound(Table, 1)
+
+'
+'------------------------------------------------------------------------------
+'                          COUNT THE ROWS OF A TABLE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the rows of a 1-based (n x k) array, or 0 for Empty
+'
+' WHY THIS EXISTS
+'   Facade results are Empty when there is nothing to return
+'
+' INPUTS
+'   Table
+'     1-based (n x k) array, or Empty
+'
+' RETURNS
+'   n, or 0 when Table is Empty
+'
+' BEHAVIOR
+'   Reads the upper bound of the first dimension
+'
+' ERROR POLICY
+'   None
+'
+' DEPENDENCIES
+'   None
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Count the rows unless the table is Empty
+        If Not IsEmpty(Table) Then RowCount = UBound(Table, 1)
+
 End Function
 
 Private Function MinOf(ByVal A As Long, ByVal B As Long) As Long
-    If A < B Then MinOf = A Else MinOf = B
+
+'
+'------------------------------------------------------------------------------
+'                       TAKE THE SMALLER OF TWO NUMBERS
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the smaller of A and B
+'
+' WHY THIS EXISTS
+'   VBA has no minimum function for Long values
+'
+' INPUTS
+'   A
+'     First number
+'
+'   B
+'     Second number
+'
+' RETURNS
+'   The smaller of A and B
+'
+' BEHAVIOR
+'   Compares the two numbers
+'
+' ERROR POLICY
+'   None
+'
+' DEPENDENCIES
+'   None
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Return the smaller number
+        If A < B Then
+            MinOf = A
+        Else
+            MinOf = B
+        End If
+
 End Function
