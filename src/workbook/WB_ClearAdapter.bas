@@ -56,8 +56,8 @@ Option Explicit
 '------------------------------------------------------------------------------
 ' PRIVATE CONSTANTS
 '------------------------------------------------------------------------------
-    Private Const OPERATION_NAME         As String = "CLEAR"             'Operation name of the Log
-    Private Const ERR_SOURCE            As String = "WB_ClearAdapter"   'Error source
+    Private Const OPERATION_NAME    As String = "CLEAR"                 'Operation name of the Log
+    Private Const ERR_SOURCE        As String = "WB_ClearAdapter"       'Error source
 
 '------------------------------------------------------------------------------
 ' PRIVATE STATE

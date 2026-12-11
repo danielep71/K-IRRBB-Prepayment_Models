@@ -45,7 +45,7 @@ Option Private Module
 '------------------------------------------------------------------------------
     Private Const XL_MANUAL         As Long = -4135                 'xlCalculationManual
     Private Const LOG_WIDTH         As Long = 8                     'Columns of Log_Runs
-    Private Const ERR_SOURCE            As String = "WB_Common"         'Error source
+    Private Const ERR_SOURCE        As String = "WB_Common"         'Error source
 
     'Error numbers
     Private Const ERR_SETUP         As Long = 1401                  'Workbook setup error
