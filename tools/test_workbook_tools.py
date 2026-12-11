@@ -66,12 +66,23 @@ class Collect(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertIn('TEST_Harness', [c.name for c in test])
 
+    def test_examples_are_in_the_test_build_only(self) -> None:
+        files = {**VALID, 'examples/EXAMPLE_Demo.bas': module('EXAMPLE_Demo'), 'examples/README.md': 'guide\n'}
+        prod, errors = components.collect(layout.PRODUCTION, files)
+        self.assertEqual(errors, [])
+        self.assertNotIn('EXAMPLE_Demo', [c.name for c in prod])
+        test, errors = components.collect(layout.TEST, files)
+        self.assertEqual(errors, [])
+        self.assertIn('EXAMPLE_Demo', [c.name for c in test])
+        self.assertIn('| `examples/` (`EXAMPLE_`) | | ✅ |', CONTRACT)
+
     def assert_error(self, files: dict[str, str], fragment: str) -> None:
         _, errors = components.collect(layout.TEST, {**VALID, **files})
         self.assertTrue(any(fragment in e for e in errors), errors)
 
     def test_rejections(self) -> None:
         self.assert_error({'src/core/Math.bas': module('Math')}, 'must start with CORE_')
+        self.assert_error({'examples/Rates.bas': module('Rates')}, 'must start with EXAMPLE_')
         self.assert_error({'src/core/CORE_X.bas': module('CORE_Y')}, 'Attribute VB_Name')
         self.assert_error({'src/core/CORE_X.bas': 'Option Explicit\n'}, 'Attribute VB_Name')
         self.assert_error({'src/core/CORE_X.bas': module('CORE_X', "' café\n")}, 'ASCII')
@@ -214,7 +225,7 @@ class NameCasing(unittest.TestCase):
 
     def test_every_build_spells_each_name_one_way(self) -> None:
         files = {path.relative_to(ROOT).as_posix(): path.read_text(encoding='ascii')
-                 for folder in components.SOURCES for path in (ROOT / folder).glob('*.*')}
+                 for folder, (ext, _, _) in components.SOURCES.items() for path in (ROOT / folder).glob(f'*{ext}')}
         data = {path.relative_to(ROOT).as_posix(): path.read_bytes()
                 for folder in (vba_fixtures.FIXTURES, vba_fixtures.EXPECTED)
                 for path in (ROOT / folder).rglob('*') if path.is_file()}
@@ -476,9 +487,51 @@ class CertifyRunner(unittest.TestCase):
             body = self.RUNNER[self.RUNNER.index(f'function {helper}('):]
             self.assertIn('return ,([System.__ComObject].InvokeMember(', body[:body.index('\n}\n')])
 
+    def test_example_it_runs_exists_and_matches_its_summary(self) -> None:
+        example = (ROOT / 'examples/EXAMPLE_Rates.bas').read_text(encoding='ascii')
+        self.assertIn("$ExampleMacro = 'EXAMPLE_Rates.EXAMPLE_Rates_Run'", self.RUNNER)
+        self.assertIn('Public Function EXAMPLE_Rates_Run() As String', example)
+        self.assertIn("$ExampleExpected = 'EXAMPLE_Rates_Run: 4 of 4 as expected'", self.RUNNER)
+        self.assertIn('Private Const STEP_COUNT    As Long = 4 ', example)
+        self.assertIn('"EXAMPLE_Rates_Run: " & CStr(Passed) & " of " & CStr(STEP_COUNT) & " as expected"', example)
+        # The example has its own section; it is not a stage and does not change the result.
+        required = re.search(r'\$Required = @\((.*?)\)\n', self.RUNNER, re.S)
+        assert required is not None
+        self.assertNotIn('Example', required.group(1))
+        self.assertNotIn('Example', self.RUNNER[self.RUNNER.index('$AllPass ='):].split('\n', 1)[0])
+
     def test_scripts_it_calls_exist(self) -> None:
         for script in re.findall(r"Join-Path \$PSScriptRoot '([^']+)'", self.RUNNER):
             self.assertTrue((ROOT / 'tools' / script).is_file(), script)
+
+
+class Examples(unittest.TestCase):
+    """Examples call only the facade entry points of docs/PUBLIC_API.txt (#44)."""
+
+    REGISTER = (ROOT / 'docs/PUBLIC_API.txt').read_text(encoding='utf-8')
+
+    @staticmethod
+    def code(text: str) -> str:
+        """The code of a module without comments and string literals."""
+        lines = []
+        for line in text.splitlines():
+            line = re.sub(r'"[^"]*"', '""', line)
+            lines.append(line.split("'", 1)[0])
+        return '\n'.join(lines)
+
+    def test_examples_call_only_registered_entry_points(self) -> None:
+        registered = set(re.findall(r'^(?:Function|Sub) (PREPAY_\w+)\(', self.REGISTER, re.M))
+        self.assertIn('PREPAY_CprFromSmm', registered)
+        examples = sorted((ROOT / 'examples').glob('*.bas'))
+        self.assertTrue(examples)
+        for path in examples:
+            code = self.code(path.read_text(encoding='ascii'))
+            used = set(re.findall(r'\b((?:CORE|WB|TEST|PREPAY)_\w+)', code))
+            self.assertTrue(used, path.name)
+            self.assertEqual(used - registered, set(), path.name)
+
+    def test_comments_and_strings_are_not_calls(self) -> None:
+        self.assertEqual(self.code('x = "CORE_A" \' WB_B\nPREPAY_C 1'), 'x = "" \nPREPAY_C 1')
 
 
 if __name__ == '__main__':
