@@ -18,7 +18,7 @@
 
 This project is intended to provide transparent tools for developing and independently challenging loan-prepayment assumptions used in IRRBB and ALM. The intended Excel/VBA workflow covers input checks, behavioural assumptions, calibration, scenarios, backtesting and controlled export of parameters or behavioural cash flows.
 
-**Current status: prototype development.** Repository setup (v0.1.0) closed on 2026-10-21; prototype setup (v0.2.0) is open. Committed source includes workbook build/export tooling, SMM/CPR conversions, a VBA importer with its facade and workbook adapter, and a 16-case VBA harness. All twelve DATA cases have independent Python references that run offline. No Windows Excel build, compilation or execution is established; calibration, projections, EVE and gap calculations remain unimplemented. No workbook or validated model output has been released.
+**Current status: prototype development.** Repository setup (v0.1.0) closed on 2026-10-21 and prototype setup (v0.2.0) on 2026-12-11; workbook and GUI (v0.3.0) is open. Committed source includes workbook build/export tooling and a one-step Excel evidence runner, SMM/CPR conversions, a VBA importer with its facade and workbook adapter, `WB_ClearOutputs`, a 17-case VBA harness and a facade example. Every registered case has an independent Python reference that runs offline. The VBA compiles and passes its harness on Windows Excel 64-bit (latest Excel evidence: [record of `78bd8aa`](https://github.com/danielep71/K-IRRBB-Prepayment_Models/issues/44#excel-evidence--2026-12-11)); calibration, projections, EVE and gap calculations are not yet implemented in VBA. No workbook or validated model output has been released.
 
 ## Scope and boundaries
 
@@ -62,6 +62,6 @@ python tools/check.py
 
 Git, Python 3.10+ and Node.js 22+ are needed for the offline checks. Excel is not needed. Passing them does not establish VBA compilation, Excel execution or model validity.
 
-Every issue needs **danielep71**, a milestone and **one priority label**. Track [v0.2.0 - Prototype setup](https://github.com/danielep71/K-IRRBB-Prepayment_Models/milestone/2). Use synthetic examples only: no borrower, bank, client or vendor data, credentials or proprietary models.
+Every issue needs **danielep71**, a milestone and **one priority label**. Track [v0.3.0 - Workbook and GUI](https://github.com/danielep71/K-IRRBB-Prepayment_Models/milestone/3). Use synthetic examples only: no borrower, bank, client or vendor data, credentials or proprietary models.
 
 Original content uses [MPL-2.0](LICENSE). See [provenance](docs/PROVENANCE.md) for adaptations and the recorded ownership review.
