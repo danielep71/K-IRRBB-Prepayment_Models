@@ -471,6 +471,10 @@ class CertifyRunner(unittest.TestCase):
         self.assertIn("$Vbe = Get-ComValue $Project 'VBE'", stage)
         self.assertNotIn('$Excel.VBE', self.RUNNER)
         self.assertEqual(re.findall(r'\$(?:Vbe|Bars|Control)\.\w', stage), [])
+        # A collection returned without the unary comma is enumerated into its items.
+        for helper in ('Get-ComValue', 'Invoke-ComMethod'):
+            body = self.RUNNER[self.RUNNER.index(f'function {helper}('):]
+            self.assertIn('return ,([System.__ComObject].InvokeMember(', body[:body.index('\n}\n')])
 
     def test_scripts_it_calls_exist(self) -> None:
         for script in re.findall(r"Join-Path \$PSScriptRoot '([^']+)'", self.RUNNER):

@@ -105,11 +105,12 @@ function Invoke-Excel([scriptblock]$Call) {
 # Calls by name through IDispatch. PowerShell's COM adapter does not always expose the VBE
 # objects of an out-of-process Excel: under strict mode, reading MainWindow from the VBE of
 # Excel.Application stopped stage 2 on 2026-12-11 with "The property 'MainWindow' cannot be
-# found on this object".
+# found on this object". The unary comma returns a collection (CommandBars) as one object:
+# PowerShell would otherwise enumerate it into its items.
 function Get-ComValue($Object, [string]$Name) {
     if ($null -eq $Object) { throw "Cannot read $Name of a missing COM object." }
-    return [System.__ComObject].InvokeMember($Name, [System.Reflection.BindingFlags]::GetProperty,
-        $null, $Object.psobject.BaseObject, $null)
+    return ,([System.__ComObject].InvokeMember($Name, [System.Reflection.BindingFlags]::GetProperty,
+        $null, $Object.psobject.BaseObject, $null))
 }
 
 function Set-ComValue($Object, [string]$Name, $Value) {
@@ -120,8 +121,8 @@ function Set-ComValue($Object, [string]$Name, $Value) {
 
 function Invoke-ComMethod($Object, [string]$Name, [object[]]$Arguments) {
     if ($null -eq $Object) { throw "Cannot call $Name of a missing COM object." }
-    return [System.__ComObject].InvokeMember($Name, [System.Reflection.BindingFlags]::InvokeMethod,
-        $null, $Object.psobject.BaseObject, $Arguments)
+    return ,([System.__ComObject].InvokeMember($Name, [System.Reflection.BindingFlags]::InvokeMethod,
+        $null, $Object.psobject.BaseObject, $Arguments))
 }
 
 function Get-Security {
