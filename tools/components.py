@@ -3,6 +3,9 @@
 stage    lists the components of a production or test build from the commit
          object (never the working tree), checks names and encoding, and
          writes manifest.json plus CRLF copies for import by Build-Workbook.ps1.
+         A name spelled with two casings in one build fails: the VBE gives
+         every name of a project one casing on import, so the export would
+         differ from the commit.
          The test build also gets the generated TEST_Fixtures and
          TEST_FixtureData<n> modules, built by vba_fixtures.py from the
          commit's tests/fixtures and tests/expected.
@@ -50,6 +53,8 @@ DEFAULT_REFERENCES = {'VBA', 'Excel', 'stdole', 'Office'}
 VBA_TYPES = {'standard': 1, 'class': 2, 'document': 100}
 EXPORT_METADATA = {'references.json', 'components.json'}
 NAME_RE = re.compile(r'^Attribute VB_Name = "([A-Za-z][A-Za-z0-9_]{0,30})"$', re.M)
+# A name or keyword: not inside a number, a hex literal (&H..) or another name.
+WORD_RE = re.compile(r'(?<![\w&])[A-Za-z][A-Za-z0-9_]*')
 
 
 @dataclass(frozen=True)
@@ -95,6 +100,47 @@ def add_generated(components: list[Component], files: dict[str, str], generated:
         path = f'generated/{name}.bas'
         files[path] = text
         components.append(Component(name, 'standard', path, digest(text)))
+    return errors
+
+
+def code_words(line: str) -> list[str]:
+    """The names and keywords of one line of VBA, without strings, comments and Rem."""
+    code: list[str] = []
+    quoted = False
+    for char in line:
+        if char == '"':
+            quoted = not quoted    # "" inside a string closes and reopens it
+            continue
+        if quoted:
+            continue
+        if char == "'":
+            break
+        code.append(char)
+    text = ''.join(code)
+    if re.match(r'\s*Rem\b', text, re.I):
+        return []
+    return WORD_RE.findall(text)
+
+
+def case_errors(files: dict[str, str]) -> list[str]:
+    """Names spelled with more than one casing across the components of one build.
+
+    VBA names are not case-sensitive and the VBE keeps one casing per name for the
+    whole project, so after import a name spelled CONTROLS in one place and Controls
+    in another is exported with one spelling only, and the round trip fails.
+    """
+    spellings: dict[str, dict[str, set[str]]] = {}
+    for path, text in files.items():
+        for line in text.splitlines():
+            if line.startswith('Attribute '):
+                continue
+            for word in code_words(line):
+                spellings.setdefault(word.casefold(), {}).setdefault(word, set()).add(PurePosixPath(path).stem)
+    errors: list[str] = []
+    for _, found in sorted(spellings.items()):
+        if len(found) > 1:
+            listed = ' and '.join(f'{word} ({", ".join(sorted(where))})' for word, where in sorted(found.items()))
+            errors.append(f'name spelled {listed}: the VBE keeps one casing per name, so use one spelling')
     return errors
 
 
@@ -147,6 +193,7 @@ def stage(build: str, commit: str, out: Path) -> int:
     components, errors = collect(build, files)
     if build == layout.TEST:
         errors += add_generated(components, files, fixture_modules(sha, names))
+    errors += case_errors({c.path: files[c.path] for c in components})
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         return 1

@@ -66,7 +66,7 @@ Option Private Module
     Private Const CASE_ID       As String = "DATA-REJECT-01"        'Case of the register
     Private Const SEP           As String = "; "                    'Row separator of table text
     Private Const RUN_STAMP     As Long = 21                        'Length of CLEAR-yyyymmdd-hhnnss
-    Private Const SOURCE        As String = "TEST_ImportAdapter"    'Error source
+    Private Const ERR_SOURCE    As String = "TEST_ImportAdapter"    'Error source
 
 '------------------------------------------------------------------------------
 ' PRIVATE STATE
@@ -130,18 +130,14 @@ Public Sub TEST_DataReject01()
     Dim Failure             As String       'Error of a check, "" when none
 
 '------------------------------------------------------------------------------
-' RUN CORE CHECKS
+' INITIALIZE
 '------------------------------------------------------------------------------
-    'Check every variant in the core first
+    'Check every variant in the core first, before any input changes
         mStep = "core checks"
         TEST_Import.TEST_ImportCase CASE_ID
     'Save the inputs before changing them
         mStep = "saving the inputs"
         Saved = SaveInputs()
-
-'------------------------------------------------------------------------------
-' ENABLE RESTORE
-'------------------------------------------------------------------------------
     'Restore on every exit path from here
         On Error GoTo ErrorHandler
 
@@ -167,7 +163,7 @@ SafeExit:
         RestoreInputs Saved
     'Report a failed step
         If Len(Failure) > 0 Then
-            Err.Raise vbObjectError + 6, SOURCE, _
+            Err.Raise vbObjectError + 6, ERR_SOURCE, _
                 Failure
         End If
         Exit Sub
@@ -237,10 +233,6 @@ Public Sub TEST_UnitClear01()
     'Save the inputs before changing them
         mStep = "clear: saving the inputs"
         Saved = SaveInputs()
-
-'------------------------------------------------------------------------------
-' ENABLE RESTORE
-'------------------------------------------------------------------------------
     'Restore on every exit path from here
         On Error GoTo ErrorHandler
 
@@ -267,7 +259,7 @@ SafeExit:
         RestoreInputs Saved
     'Report a failed step
         If Len(Failure) > 0 Then
-            Err.Raise vbObjectError + 6, SOURCE, _
+            Err.Raise vbObjectError + 6, ERR_SOURCE, _
                 Failure
         End If
         Exit Sub
@@ -283,92 +275,245 @@ ErrorHandler:
 End Sub
 
 Private Sub CheckImports()
-    Dim Errors As Long, RunA As String, Before As String, Variants As Variant, Name As Variant, V As String
-    Dim Sheet As Variant, RunId As String, Logged As Variant
-    mStep = "accepted import"
-    Errors = ImportVariant("accepted")
-    TEST_Harness.TEST_CheckTrue "accepted import has no error", Errors = 0
-    RunA = PREPAY_DatasetRunId()
-    TEST_Harness.TEST_CheckEqual "dataset run ID", RunA, NamedText("Run_ID")
-    TEST_Harness.TEST_CheckTrue "run ID form", RunA Like "IMPORT-########-######*"
-    TEST_Harness.TEST_CheckEqual "Run_Status", Left$(NamedText("Run_Status"), Len(StatusPrefix("CURRENT", RunA))), _
-        StatusPrefix("CURRENT", RunA)
-    For Each Sheet In Array("Import", "Findings", "Reconciliation")
-        TEST_Harness.TEST_CheckEqual Sheet & "_Status", Left$(NamedText(Sheet & "_Status"), Len(StatusPrefix("CURRENT", RunA))), _
+
+'
+'------------------------------------------------------------------------------
+'                   CHECK THE ACCEPTED AND REJECTED IMPORTS
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Imports the accepted variant and checks its run ID, statuses and areas,
+'   then imports each rejected variant and checks what it leaves unchanged
+'
+' WHY THIS EXISTS
+'   A rejected import must leave the accepted dataset and its areas as they
+'   were, and still record its own run (data contract, all-or-nothing
+'   import; DATA-REJECT-01)
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   - imports the accepted variant and checks the run ID, Run_Status and
+'     the statuses of Import, Findings and Reconciliation
+'   - checks the accepted areas (CheckAccepted) and takes a snapshot
+'   - for invalid-loans, invalid-panel and invalid-rates: checks the error
+'     count, a new run ID, the unchanged snapshot, the FAILED run, the
+'     CURRENT Findings, the STALE result sheets, the first finding and the
+'     Log row
+'
+' ERROR POLICY
+'   Failed checks are recorded by TEST_Harness; a VBA error propagates to
+'   the caller with mStep naming the step
+'
+' DEPENDENCIES
+'   ImportVariant, CheckAccepted, Snapshot, FirstFinding, LastLogRow,
+'   StatusPrefix, NamedText, PREPAY_DatasetRunId, TEST_Harness,
+'   TEST_Expected
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "TEST_ImportAdapter.CheckImports"
+
+    Dim Errors              As Long         'Error count of an import
+    Dim RunA                As String       'Run ID of the accepted import
+    Dim Before              As String       'Snapshot after the accepted import
+    Dim Variants            As Variant      'Rejected variant names
+    Dim Name                As Variant      'A rejected variant name
+    Dim V                   As String       'Expected-file path of the variant
+    Dim Sheet               As Variant      'A sheet name
+    Dim RunId               As String       'Run ID of a rejected import
+    Dim Logged              As Variant      'Last Log_Runs row
+
+'------------------------------------------------------------------------------
+' CHECK THE ACCEPTED IMPORT
+'------------------------------------------------------------------------------
+    'Import the accepted variant
+        mStep = "accepted import"
+        Errors = ImportVariant("accepted")
+        TEST_Harness.TEST_CheckTrue "accepted import has no error", Errors = 0
+    'Expect its run ID in the Run cells
+        RunA = PREPAY_DatasetRunId()
+        TEST_Harness.TEST_CheckEqual "dataset run ID", RunA, NamedText("Run_ID")
+        TEST_Harness.TEST_CheckTrue "run ID form", RunA Like "IMPORT-########-######*"
+        TEST_Harness.TEST_CheckEqual "Run_Status", _
+            Left$(NamedText("Run_Status"), Len(StatusPrefix("CURRENT", RunA))), _
             StatusPrefix("CURRENT", RunA)
-    Next Sheet
-    mStep = "accepted areas"
-    CheckAccepted
-    mStep = "snapshot"
-    Before = Snapshot()
-    Variants = Array("invalid-loans", "invalid-panel", "invalid-rates")
-    For Each Name In Variants
-        V = "/variants/" & Name
-        mStep = Name & " import"
-        Errors = ImportVariant(CStr(Name))
-        mStep = Name & " checks"
-        RunId = NamedText("Run_ID")
-        TEST_Harness.TEST_CheckEqual Name & " errors", CStr(Errors), CStr(TEST_Expected.TEST_Count(CASE_ID, V & "/errors"))
-        TEST_Harness.TEST_CheckTrue Name & " has its own run ID", RunId <> RunA And Len(RunId) > 0
-        TEST_Harness.TEST_CheckEqual Name & " leaves the dataset and its areas", Snapshot(), Before
-        TEST_Harness.TEST_CheckEqual Name & " Run_Status", Left$(NamedText("Run_Status"), Len(StatusPrefix("FAILED", RunId))), _
-            StatusPrefix("FAILED", RunId)
-        TEST_Harness.TEST_CheckEqual Name & " Findings_Status", _
-            Left$(NamedText("Findings_Status"), Len(StatusPrefix("CURRENT", RunId))), StatusPrefix("CURRENT", RunId)
-        For Each Sheet In Array("Calibration", "Backtest", "CashFlows", "EVE", "Gap", "Measures")
-            TEST_Harness.TEST_CheckEqual Name & " " & Sheet & "_Status", _
-                Left$(NamedText(Sheet & "_Status"), Len(StatusPrefix("STALE", RunId))), StatusPrefix("STALE", RunId)
+    'Expect the dataset sheets CURRENT
+        For Each Sheet In Array("Import", "Findings", "Reconciliation")
+            TEST_Harness.TEST_CheckEqual Sheet & "_Status", _
+                Left$(NamedText(Sheet & "_Status"), Len(StatusPrefix("CURRENT", RunA))), _
+                StatusPrefix("CURRENT", RunA)
         Next Sheet
-        TEST_Harness.TEST_CheckEqual Name & " first finding", FirstFinding(), _
-            TEST_Expected.TEST_Value(CASE_ID, V & "/errors/0/2") & ":" & _
-            TEST_Expected.TEST_Value(CASE_ID, V & "/errors/0/0") & ":" & TEST_Expected.TEST_Value(CASE_ID, V & "/errors/0/1")
-        Logged = LastLogRow()
-        TEST_Harness.TEST_CheckEqual Name & " log row", Logged(1) & ":" & Logged(2) & ":" & Logged(5) & ":" & Logged(7), _
-            RunId & ":IMPORT:REJECTED:Y"
-    Next Name
+    'Check the accepted areas, then keep a snapshot
+        mStep = "accepted areas"
+        CheckAccepted
+        mStep = "snapshot"
+        Before = Snapshot()
+
+'------------------------------------------------------------------------------
+' CHECK THE REJECTED IMPORTS
+'------------------------------------------------------------------------------
+    'Import each rejected variant and check what it leaves
+        Variants = Array("invalid-loans", "invalid-panel", "invalid-rates")
+        For Each Name In Variants
+            V = "/variants/" & Name
+            mStep = Name & " import"
+            Errors = ImportVariant(CStr(Name))
+            mStep = Name & " checks"
+            RunId = NamedText("Run_ID")
+            TEST_Harness.TEST_CheckEqual Name & " errors", CStr(Errors), _
+                CStr(TEST_Expected.TEST_Count(CASE_ID, V & "/errors"))
+            TEST_Harness.TEST_CheckTrue Name & " has its own run ID", RunId <> RunA And Len(RunId) > 0
+            TEST_Harness.TEST_CheckEqual Name & " leaves the dataset and its areas", Snapshot(), Before
+            TEST_Harness.TEST_CheckEqual Name & " Run_Status", _
+                Left$(NamedText("Run_Status"), Len(StatusPrefix("FAILED", RunId))), _
+                StatusPrefix("FAILED", RunId)
+            TEST_Harness.TEST_CheckEqual Name & " Findings_Status", _
+                Left$(NamedText("Findings_Status"), Len(StatusPrefix("CURRENT", RunId))), _
+                StatusPrefix("CURRENT", RunId)
+            For Each Sheet In Array("Calibration", "Backtest", "CashFlows", "EVE", "Gap", "Measures")
+                TEST_Harness.TEST_CheckEqual Name & " " & Sheet & "_Status", _
+                    Left$(NamedText(Sheet & "_Status"), Len(StatusPrefix("STALE", RunId))), _
+                    StatusPrefix("STALE", RunId)
+            Next Sheet
+            TEST_Harness.TEST_CheckEqual Name & " first finding", FirstFinding(), _
+                TEST_Expected.TEST_Value(CASE_ID, V & "/errors/0/2") & ":" & _
+                TEST_Expected.TEST_Value(CASE_ID, V & "/errors/0/0") & ":" & _
+                TEST_Expected.TEST_Value(CASE_ID, V & "/errors/0/1")
+            Logged = LastLogRow()
+            TEST_Harness.TEST_CheckEqual Name & " log row", _
+                Logged(1) & ":" & Logged(2) & ":" & Logged(5) & ":" & Logged(7), _
+                RunId & ":IMPORT:REJECTED:Y"
+        Next Name
+
 End Sub
 
 Private Sub CheckAccepted()
-    'Import_Counts, Import_Outcomes, Reconciliation_Totals and
-    'Reconciliation_Controls of the accepted variant.
-    Dim V As String, Want As String, I As Long, File As String, Item As String, N As Long, Key As String
-    Dim Parts As Variant, Path As String, Items() As String
-    V = "/variants/accepted"
-    mStep = "Import_Counts"
-    Path = V & "/counts"
-    For I = 0 To TEST_Expected.TEST_Count(CASE_ID, Path) - 1
-        File = TEST_Expected.TEST_Key(CASE_ID, Path, I)
-        Item = Path & "/" & File
-        If I > 0 Then Want = Want & SEP
-        Want = Want & File & ":" & TEST_Expected.TEST_Value(CASE_ID, V & "/sizes/" & File) & ":" & _
-               TEST_Expected.TEST_Value(CASE_ID, V & "/fingerprints/" & File) & ":" & _
-               TEST_Expected.TEST_Value(CASE_ID, Item & "/rows_read") & ":" & _
-               TEST_Expected.TEST_Value(CASE_ID, Item & "/rows_accepted") & ":" & _
-               TEST_Expected.TEST_Value(CASE_ID, Item & "/rows_outside_window") & ":" & _
-               TEST_Expected.TEST_Value(CASE_ID, Item & "/loans")
-    Next I
-    TEST_Harness.TEST_CheckEqual "Import_Counts", TableText("Import_Counts", ":", False), Want
-    mStep = "Import_Outcomes"
-    Path = V & "/import_outcomes"
-    N = TEST_Expected.TEST_Count(CASE_ID, Path)
-    ReDim Items(1 To N)
-    For I = 1 To N
-        Key = TEST_Expected.TEST_Key(CASE_ID, Path, I - 1)
-        Parts = Split(Key, "|")
-        Items(I) = Join(Parts, ":") & ":" & TEST_Expected.TEST_Value(CASE_ID, Path & "/" & Key & "/loan_months") & ":" & _
-                   CORE_DecimalText(Exact(TEST_Expected.TEST_Value(CASE_ID, Path & "/" & Key & "/balance")))
-    Next I
-    TEST_Harness.TEST_CheckEqual "Import_Outcomes", TableText("Import_Outcomes", ":", True), JoinSorted(Items, N)
-    mStep = "Reconciliation"
-    TEST_Harness.TEST_CheckEqual "Reconciliation_Totals", TableText("Reconciliation_Totals", ":", False), _
-        ResultText(PREPAY_DatasetResult("totals"))
-    TEST_Harness.TEST_CheckEqual "Reconciliation_Controls", TableText("Reconciliation_Controls", ":", False), _
-        ResultText(PREPAY_DatasetResult("comparisons"))
-    TEST_Harness.TEST_CheckEqual "Reconciliation_Controls rows", CStr(TableRows("Reconciliation_Controls")), _
-        TEST_Expected.TEST_Value(CASE_ID, V & "/comparison_count")
-    mStep = "Findings_Summary"
-    TEST_Harness.TEST_CheckEqual "Findings_Summary", TableText("Findings_Summary", ":", False), _
-        "W02:WARNING:1; W04:WARNING:2"
+
+'
+'------------------------------------------------------------------------------
+'                    CHECK THE AREAS OF THE ACCEPTED IMPORT
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Checks Import_Counts, Import_Outcomes, Reconciliation_Totals,
+'   Reconciliation_Controls and Findings_Summary after the accepted import
+'
+' WHY THIS EXISTS
+'   The adapter must write what the expected file and the accepted dataset
+'   hold, not only accept the import
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   - Import_Counts against the sizes, fingerprints and counts of the
+'     expected file, in its order
+'   - Import_Outcomes against the expected outcomes, both sorted
+'   - the Reconciliation tables against PREPAY_DatasetResult, and the
+'     number of control rows against the expected file
+'   - Findings_Summary against the two expected warning lines
+'
+' ERROR POLICY
+'   Failed checks are recorded by TEST_Harness; a VBA error propagates to
+'   the caller with mStep naming the step
+'
+' DEPENDENCIES
+'   TableText, TableRows, ResultText, JoinSorted, Exact, CORE_DecimalText,
+'   PREPAY_DatasetResult, TEST_Harness, TEST_Expected
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "TEST_ImportAdapter.CheckAccepted"
+
+    Dim V                   As String       'Expected-file path of the variant
+    Dim Want                As String       'Expected table text
+    Dim I                   As Long         'Row index
+    Dim File                As String       'A file name
+    Dim Item                As String       'Expected-file path of a file
+    Dim N                   As Long         'Number of expected outcomes
+    Dim Key                 As String       'Key of an expected outcome
+    Dim Parts               As Variant      'Parts of the key
+    Dim Path                As String       'Expected-file path of a table
+    Dim Items()             As String       'Expected outcome rows
+
+'------------------------------------------------------------------------------
+' CHECK IMPORT_COUNTS
+'------------------------------------------------------------------------------
+    'Build the expected rows, one per file
+        V = "/variants/accepted"
+        mStep = "Import_Counts"
+        Path = V & "/counts"
+        For I = 0 To TEST_Expected.TEST_Count(CASE_ID, Path) - 1
+            File = TEST_Expected.TEST_Key(CASE_ID, Path, I)
+            Item = Path & "/" & File
+            If I > 0 Then Want = Want & SEP
+            Want = Want & File & ":" & TEST_Expected.TEST_Value(CASE_ID, V & "/sizes/" & File) & ":" & _
+                   TEST_Expected.TEST_Value(CASE_ID, V & "/fingerprints/" & File) & ":" & _
+                   TEST_Expected.TEST_Value(CASE_ID, Item & "/rows_read") & ":" & _
+                   TEST_Expected.TEST_Value(CASE_ID, Item & "/rows_accepted") & ":" & _
+                   TEST_Expected.TEST_Value(CASE_ID, Item & "/rows_outside_window") & ":" & _
+                   TEST_Expected.TEST_Value(CASE_ID, Item & "/loans")
+        Next I
+    'Compare with the table
+        TEST_Harness.TEST_CheckEqual "Import_Counts", TableText("Import_Counts", ":", False), Want
+
+'------------------------------------------------------------------------------
+' CHECK IMPORT_OUTCOMES
+'------------------------------------------------------------------------------
+    'Build the expected rows, one per outcome key
+        mStep = "Import_Outcomes"
+        Path = V & "/import_outcomes"
+        N = TEST_Expected.TEST_Count(CASE_ID, Path)
+        ReDim Items(1 To N)
+        For I = 1 To N
+            Key = TEST_Expected.TEST_Key(CASE_ID, Path, I - 1)
+            Parts = Split(Key, "|")
+            Items(I) = Join(Parts, ":") & ":" & _
+                       TEST_Expected.TEST_Value(CASE_ID, Path & "/" & Key & "/loan_months") & ":" & _
+                       CORE_DecimalText(Exact(TEST_Expected.TEST_Value(CASE_ID, Path & "/" & Key & "/balance")))
+        Next I
+    'Compare with the table, both sorted
+        TEST_Harness.TEST_CheckEqual "Import_Outcomes", TableText("Import_Outcomes", ":", True), _
+            JoinSorted(Items, N)
+
+'------------------------------------------------------------------------------
+' CHECK RECONCILIATION AND FINDINGS
+'------------------------------------------------------------------------------
+    'Compare the Reconciliation tables with the accepted dataset
+        mStep = "Reconciliation"
+        TEST_Harness.TEST_CheckEqual "Reconciliation_Totals", TableText("Reconciliation_Totals", ":", False), _
+            ResultText(PREPAY_DatasetResult("totals"))
+        TEST_Harness.TEST_CheckEqual "Reconciliation_Controls", TableText("Reconciliation_Controls", ":", False), _
+            ResultText(PREPAY_DatasetResult("comparisons"))
+        TEST_Harness.TEST_CheckEqual "Reconciliation_Controls rows", CStr(TableRows("Reconciliation_Controls")), _
+            TEST_Expected.TEST_Value(CASE_ID, V & "/comparison_count")
+    'Expect the two warnings of the accepted variant
+        mStep = "Findings_Summary"
+        TEST_Harness.TEST_CheckEqual "Findings_Summary", TableText("Findings_Summary", ":", False), _
+            "W02:WARNING:1; W04:WARNING:2"
+
 End Sub
 
 '
@@ -1241,72 +1386,283 @@ End Sub
 '
 
 Private Function ImportVariant(ByVal Name As String) As Long
-    Dim L() As Byte, LN As Long, P() As Byte, PN As Long, R() As Byte, RN As Long, Prefix As String
-    Prefix = CASE_ID & "/" & Name & "/"
-    L = TEST_Fixtures.TEST_FixtureBytes(Prefix & "loans.csv", LN)
-    P = TEST_Fixtures.TEST_FixtureBytes(Prefix & "loan_panel.csv", PN)
-    R = TEST_Fixtures.TEST_FixtureBytes(Prefix & "market_rates.csv", RN)
-    ImportVariant = WB_ImportBytes(L, LN, P, PN, R, RN, Array("loans.csv", "loan_panel.csv", "market_rates.csv"))
+
+'
+'------------------------------------------------------------------------------
+'                        IMPORT ONE VARIANT OF THE CASE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Imports the three fixture files of a variant through WB_ImportBytes
+'
+' RETURNS
+'   The number of errors of the import (0: accepted)
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim L()                 As Byte         'Bytes of loans.csv
+    Dim LN                  As Long         'Length of loans.csv
+    Dim P()                 As Byte         'Bytes of loan_panel.csv
+    Dim PN                  As Long         'Length of loan_panel.csv
+    Dim R()                 As Byte         'Bytes of market_rates.csv
+    Dim RN                  As Long         'Length of market_rates.csv
+    Dim Prefix              As String       'Fixture path of the variant
+
+'------------------------------------------------------------------------------
+' READ FIXTURES
+'------------------------------------------------------------------------------
+    'Read the three files of the variant
+        Prefix = CASE_ID & "/" & Name & "/"
+        L = TEST_Fixtures.TEST_FixtureBytes(Prefix & "loans.csv", LN)
+        P = TEST_Fixtures.TEST_FixtureBytes(Prefix & "loan_panel.csv", PN)
+        R = TEST_Fixtures.TEST_FixtureBytes(Prefix & "market_rates.csv", RN)
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Import them through the adapter
+        ImportVariant = WB_ImportBytes(L, LN, P, PN, R, RN, _
+            Array("loans.csv", "loan_panel.csv", "market_rates.csv"))
+
 End Function
 
 Private Sub SetInputs()
-    'The case settings and the controls.csv of the accepted variant (all
-    'variants share it), as text.
-    Dim Data() As Byte, Length As Long, Lines() As String, Ascii() As Boolean, N As Long, I As Long
-    Dim Header As Range, Fields As Variant, Allow As String, J As Long
-    SetText NamedRange("cfg_data_window_start"), TEST_Expected.TEST_Value(CASE_ID, "/settings/window_start")
-    SetText NamedRange("cfg_data_window_end"), TEST_Expected.TEST_Value(CASE_ID, "/settings/window_end")
-    For I = 0 To TEST_Expected.TEST_Count(CASE_ID, "/settings/currency_allowlist") - 1
-        If I > 0 Then Allow = Allow & ","
-        Allow = Allow & TEST_Expected.TEST_Value(CASE_ID, "/settings/currency_allowlist/" & I)
-    Next I
-    SetText NamedRange("cfg_currency_allowlist"), Allow
-    SetText NamedRange("cfg_timely_reporting_attested"), "Y"
-    Set Header = NamedRange("Controls_Totals")
-    ClearBody Header, 19
-    Data = TEST_Fixtures.TEST_FixtureBytes(CASE_ID & "/accepted/controls.csv", Length)
-    N = CORE_SplitLines(Data, Length, Lines, Ascii)
-    For I = 2 To N
-        Fields = Split(Lines(I), ",")
-        For J = 0 To UBound(Fields)
-            SetText Header.Offset(I - 1, J), CStr(Fields(J))
-        Next J
-    Next I
+
+'
+'------------------------------------------------------------------------------
+'                          SET THE INPUTS OF THE CASE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Writes the case settings and the controls.csv of the accepted variant
+'   into the workbook, as text
+'
+' WHY THIS EXISTS
+'   The adapter reads its settings and control totals from the workbook, so
+'   the case must put its own there (all variants share one controls.csv)
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   - writes the data window, the currency allowlist (comma-joined) and
+'     the attestation "Y"
+'   - clears the Controls_Totals body and writes the controls.csv rows
+'     below its header, one field per cell
+'
+' ERROR POLICY
+'   None; an error propagates to the caller, which restores the inputs
+'
+' DEPENDENCIES
+'   SetText, NamedRange, ClearBody, CORE_SplitLines, TEST_Fixtures,
+'   TEST_Expected
+'
+' NOTES
+'   SaveInputs and RestoreInputs keep and put back what this overwrites
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "TEST_ImportAdapter.SetInputs"
+
+    Dim Data()              As Byte         'Bytes of controls.csv
+    Dim Length              As Long         'Length of controls.csv
+    Dim Lines()             As String       'Lines of controls.csv
+    Dim Ascii()             As Boolean      'True for each ASCII line
+    Dim N                   As Long         'Number of lines
+    Dim I                   As Long         'Line or allowlist index
+    Dim Header              As Range        'Header cell of Controls_Totals
+    Dim Fields              As Variant      'Fields of a line
+    Dim Allow               As String       'Comma-joined allowlist
+    Dim J                   As Long         'Field index
+
+'------------------------------------------------------------------------------
+' WRITE SETTINGS
+'------------------------------------------------------------------------------
+    'Write the data window
+        SetText NamedRange("cfg_data_window_start"), TEST_Expected.TEST_Value(CASE_ID, "/settings/window_start")
+        SetText NamedRange("cfg_data_window_end"), TEST_Expected.TEST_Value(CASE_ID, "/settings/window_end")
+    'Join the currency allowlist with commas
+        For I = 0 To TEST_Expected.TEST_Count(CASE_ID, "/settings/currency_allowlist") - 1
+            If I > 0 Then Allow = Allow & ","
+            Allow = Allow & TEST_Expected.TEST_Value(CASE_ID, "/settings/currency_allowlist/" & I)
+        Next I
+    'Write the allowlist and the attestation
+        SetText NamedRange("cfg_currency_allowlist"), Allow
+        SetText NamedRange("cfg_timely_reporting_attested"), "Y"
+
+'------------------------------------------------------------------------------
+' WRITE CONTROL TOTALS
+'------------------------------------------------------------------------------
+    'Empty the Controls_Totals body
+        Set Header = NamedRange("Controls_Totals")
+        ClearBody Header, 19
+    'Split controls.csv into lines
+        Data = TEST_Fixtures.TEST_FixtureBytes(CASE_ID & "/accepted/controls.csv", Length)
+        N = CORE_SplitLines(Data, Length, Lines, Ascii)
+    'Write each row after the file header, one field per cell
+        For I = 2 To N
+            Fields = Split(Lines(I), ",")
+            For J = 0 To UBound(Fields)
+                SetText Header.Offset(I - 1, J), CStr(Fields(J))
+            Next J
+        Next I
+
 End Sub
 
 Private Function SaveInputs() As Variant
-    'The four settings and the Controls_Totals body, values and formats.
-    Dim Header As Range, Height As Long
-    Set Header = NamedRange("Controls_Totals")
-    Height = MaxOf(LastRow(Header, 19) - Header.Row, 20)
-    SaveInputs = Array( _
-        SavedCell("cfg_data_window_start"), SavedCell("cfg_data_window_end"), _
-        SavedCell("cfg_currency_allowlist"), SavedCell("cfg_timely_reporting_attested"), _
-        Height, Header.Offset(1, 0).Resize(Height, 19).Value, Header.Offset(1, 0).Resize(Height, 19).NumberFormat)
+
+'
+'------------------------------------------------------------------------------
+'                               SAVE THE INPUTS
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the four settings and the Controls_Totals body, values and
+'   formats, for RestoreInputs
+'
+' RETURNS
+'   A 0-based array: four SavedCell entries, the body height, the body
+'   values and the body number formats
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Header              As Range        'Header cell of Controls_Totals
+    Dim Height              As Long         'Rows of the body to keep
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Keep at least 20 rows of the body
+        Set Header = NamedRange("Controls_Totals")
+        Height = MaxOf(LastRow(Header, 19) - Header.Row, 20)
+    'Return the settings and the body
+        SaveInputs = Array( _
+            SavedCell("cfg_data_window_start"), SavedCell("cfg_data_window_end"), _
+            SavedCell("cfg_currency_allowlist"), SavedCell("cfg_timely_reporting_attested"), _
+            Height, Header.Offset(1, 0).Resize(Height, 19).Value, Header.Offset(1, 0).Resize(Height, 19).NumberFormat)
+
 End Function
 
 Private Function SavedCell(ByVal Name As String) As Variant
-    SavedCell = Array(Name, NamedRange(Name).Value, NamedRange(Name).NumberFormat)
+
+'
+'------------------------------------------------------------------------------
+'                               SAVE ONE SETTING
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the name, value and number format of a named cell
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Return the name with its value and format
+        SavedCell = Array(Name, NamedRange(Name).Value, NamedRange(Name).NumberFormat)
+
 End Function
 
 Private Sub RestoreInputs(ByVal Saved As Variant)
-    Dim I As Long, Header As Range, Body As Range, Cell As Variant
-    On Error Resume Next    'restore as much as possible; a failure here is reported by the checks that follow
-    For I = 0 To 3
-        Cell = Saved(I)
-        NamedRange(CStr(Cell(0))).NumberFormat = Cell(2)
-        If IsEmpty(Cell(1)) Then
-            NamedRange(CStr(Cell(0))).ClearContents
-        Else
-            NamedRange(CStr(Cell(0))).Value = Cell(1)
-        End If
-    Next I
-    Set Header = NamedRange("Controls_Totals")
-    ClearBody Header, 19
-    Set Body = Header.Offset(1, 0).Resize(Saved(4), 19)
-    Body.NumberFormat = "@"
-    Body.Value = Saved(5)
-    If Not IsNull(Saved(6)) Then Body.NumberFormat = Saved(6)
+
+'
+'------------------------------------------------------------------------------
+'                              RESTORE THE INPUTS
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Puts back the settings and the Controls_Totals body saved by
+'   SaveInputs
+'
+' WHY THIS EXISTS
+'   A case must leave the test workbook's inputs as it found them, on every
+'   exit path
+'
+' INPUTS
+'   Saved
+'     The array returned by SaveInputs
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   - each setting gets back its number format, then its value (an empty
+'     value is cleared)
+'   - the Controls_Totals body is cleared and gets back its values as
+'     text, then its number format when it was uniform (a mixed format
+'     reads as Null)
+'
+' ERROR POLICY
+'   Best effort: errors are suppressed so that as much as possible is
+'   restored; a failure here is reported by the checks that follow
+'
+' DEPENDENCIES
+'   NamedRange, ClearBody
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "TEST_ImportAdapter.RestoreInputs"
+
+    Dim I                   As Long         'Setting index
+    Dim Header              As Range        'Header cell of Controls_Totals
+    Dim Body                As Range        'Saved body of Controls_Totals
+    Dim Cell                As Variant      'A saved setting
+
+'------------------------------------------------------------------------------
+' INITIALIZE
+'------------------------------------------------------------------------------
+    'Restore as much as possible; a failure here is reported by the checks that follow
+        On Error Resume Next
+
+'------------------------------------------------------------------------------
+' RESTORE SETTINGS
+'------------------------------------------------------------------------------
+    'Put back the format, then the value, of each setting
+        For I = 0 To 3
+            Cell = Saved(I)
+            NamedRange(CStr(Cell(0))).NumberFormat = Cell(2)
+            If IsEmpty(Cell(1)) Then
+                NamedRange(CStr(Cell(0))).ClearContents
+            Else
+                NamedRange(CStr(Cell(0))).Value = Cell(1)
+            End If
+        Next I
+
+'------------------------------------------------------------------------------
+' RESTORE CONTROL TOTALS
+'------------------------------------------------------------------------------
+    'Empty the body, then write the saved values as text
+        Set Header = NamedRange("Controls_Totals")
+        ClearBody Header, 19
+        Set Body = Header.Offset(1, 0).Resize(Saved(4), 19)
+        Body.NumberFormat = "@"
+        Body.Value = Saved(5)
+    'Put back the saved formats
+        If Not IsNull(Saved(6)) Then Body.NumberFormat = Saved(6)
+
 End Sub
 
 '
@@ -1318,122 +1674,441 @@ End Sub
 '
 
 Private Function Snapshot() As String
-    'Everything a rejected import must leave unchanged: the dataset and the
-    'Import and Reconciliation areas with their statuses.
-    Dim Kind As Variant, Name As Variant
-    Snapshot = PREPAY_DatasetRunId()
-    For Each Kind In Array("counts", "outcomes", "loan_outcomes", "totals", "comparisons", "warnings", "gaps", _
-                           "loan_months")
-        Snapshot = Snapshot & "|" & Kind & "=" & ResultText(PREPAY_DatasetResult(CStr(Kind)))
-    Next Kind
-    For Each Name In Array("Import_Lineage", "Import_Counts", "Import_Outcomes", "Reconciliation_Totals", _
-                           "Reconciliation_Controls")
-        Snapshot = Snapshot & "|" & Name & "=" & TableText(CStr(Name), ":", False)
-    Next Name
-    Snapshot = Snapshot & "|" & NamedText("Import_Status") & "|" & NamedText("Reconciliation_Status")
+
+'
+'------------------------------------------------------------------------------
+'                    READ WHAT A REJECTED IMPORT MUST KEEP
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns, as one text, everything a rejected import must leave
+'   unchanged: the dataset and the Import and Reconciliation areas with
+'   their statuses
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Kind                As Variant      'A dataset result kind
+    Dim Name                As Variant      'A table anchor name
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Start with the dataset run ID and every result kind
+        Snapshot = PREPAY_DatasetRunId()
+        For Each Kind In Array("counts", "outcomes", "loan_outcomes", "totals", "comparisons", "warnings", "gaps", _
+                               "loan_months")
+            Snapshot = Snapshot & "|" & Kind & "=" & ResultText(PREPAY_DatasetResult(CStr(Kind)))
+        Next Kind
+    'Add the Import and Reconciliation tables
+        For Each Name In Array("Import_Lineage", "Import_Counts", "Import_Outcomes", "Reconciliation_Totals", _
+                               "Reconciliation_Controls")
+            Snapshot = Snapshot & "|" & Name & "=" & TableText(CStr(Name), ":", False)
+        Next Name
+    'Add their statuses
+        Snapshot = Snapshot & "|" & NamedText("Import_Status") & "|" & NamedText("Reconciliation_Status")
+
 End Function
 
 Private Function FirstFinding() As String
-    'code:file:line of the first Findings_Rows row.
-    Dim Header As Range
-    Set Header = NamedRange("Findings_Rows")
-    FirstFinding = CStr(Header.Offset(1, 0).Value) & ":" & CStr(Header.Offset(1, 1).Value) & ":" & _
-                   CStr(Header.Offset(1, 2).Value)
+
+'
+'------------------------------------------------------------------------------
+'                            READ THE FIRST FINDING
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns code:file:line of the first Findings_Rows row
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Header              As Range        'Header cell of Findings_Rows
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Join the first three cells below the header
+        Set Header = NamedRange("Findings_Rows")
+        FirstFinding = CStr(Header.Offset(1, 0).Value) & ":" & CStr(Header.Offset(1, 1).Value) & ":" & _
+                       CStr(Header.Offset(1, 2).Value)
+
 End Function
 
 Private Function LastLogRow() As Variant
-    'The cells of the last Log_Runs row, 1-based.
-    Dim Header As Range, Last As Long, Out(1 To 8) As String, J As Long
-    Set Header = NamedRange("Log_Runs")
-    Last = LastRow(Header, 8)
-    For J = 1 To 8
-        Out(J) = CStr(Header.Worksheet.Cells(Last, Header.Column + J - 1).Value)
-    Next J
-    LastLogRow = Out
+
+'
+'------------------------------------------------------------------------------
+'                            READ THE LAST LOG ROW
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the cells of the last Log_Runs row as a 1-based array
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Header              As Range        'Header cell of Log_Runs
+    Dim Last                As Long         'Last row of the Log
+    Dim Out(1 To 8)         As String       'Cells of the row
+    Dim J                   As Long         'Column index
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Read the eight cells of the last row
+        Set Header = NamedRange("Log_Runs")
+        Last = LastRow(Header, 8)
+        For J = 1 To 8
+            Out(J) = CStr(Header.Worksheet.Cells(Last, Header.Column + J - 1).Value)
+        Next J
+        LastLogRow = Out
+
 End Function
 
 Private Function TableText(ByVal Name As String, ByVal Joint As String, ByVal Sort As Boolean) As String
-    'The rows under a table's header as "a:b:c; a:b:c", optionally sorted.
-    Dim Header As Range, Width As Long, N As Long, I As Long, J As Long, Row As String, Items() As String
-    Set Header = NamedRange(Name)
-    Do While Len(CStr(Header.Offset(0, Width).Value)) > 0
-        Width = Width + 1
-    Loop
-    N = LastRow(Header, Width) - Header.Row
-    If N = 0 Then Exit Function
-    ReDim Items(1 To N)
-    For I = 1 To N
-        Row = ""
-        For J = 0 To Width - 1
-            If J > 0 Then Row = Row & Joint
-            Row = Row & CStr(Header.Offset(I, J).Value)
-        Next J
-        Items(I) = Row
-    Next I
-    If Sort Then
-        TableText = JoinSorted(Items, N)
-    Else
-        TableText = Join(Items, SEP)
-    End If
+
+'
+'------------------------------------------------------------------------------
+'                             READ A TABLE AS TEXT
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the rows under a table's header as "a:b:c; a:b:c", optionally
+'   sorted
+'
+' WHY THIS EXISTS
+'   The checks compare whole tables with one expected text
+'
+' INPUTS
+'   Name
+'     Table anchor name
+'
+'   Joint
+'     Separator between the cells of a row
+'
+'   Sort
+'     True to sort the rows by binary text
+'
+' RETURNS
+'   The rows joined with SEP, or "" when the table has no row
+'
+' BEHAVIOR
+'   The width is the number of header cells up to the first empty one; the
+'   rows run to WB_Common.LastRow
+'
+' ERROR POLICY
+'   None; a missing name raises the Excel error
+'
+' DEPENDENCIES
+'   NamedRange, LastRow, JoinSorted
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "TEST_ImportAdapter.TableText"
+
+    Dim Header              As Range        'Header cell of the table
+    Dim Width               As Long         'Number of header cells
+    Dim N                   As Long         'Number of rows
+    Dim I                   As Long         'Row index
+    Dim J                   As Long         'Column index
+    Dim Row                 As String       'Text of a row
+    Dim Items()             As String       'Text of every row
+
+'------------------------------------------------------------------------------
+' MEASURE THE TABLE
+'------------------------------------------------------------------------------
+    'Count the header cells
+        Set Header = NamedRange(Name)
+        Do While Len(CStr(Header.Offset(0, Width).Value)) > 0
+            Width = Width + 1
+        Loop
+    'Count the rows; an empty table reads as ""
+        N = LastRow(Header, Width) - Header.Row
+        If N = 0 Then Exit Function
+
+'------------------------------------------------------------------------------
+' READ ROWS
+'------------------------------------------------------------------------------
+    'Join the cells of each row
+        ReDim Items(1 To N)
+        For I = 1 To N
+            Row = vbNullString
+            For J = 0 To Width - 1
+                If J > 0 Then Row = Row & Joint
+                Row = Row & CStr(Header.Offset(I, J).Value)
+            Next J
+            Items(I) = Row
+        Next I
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Join the rows, sorted when asked
+        If Sort Then
+            TableText = JoinSorted(Items, N)
+        Else
+            TableText = Join(Items, SEP)
+        End If
+
 End Function
 
 Private Function TableRows(ByVal Name As String) As Long
-    Dim Header As Range
-    Set Header = NamedRange(Name)
-    TableRows = LastRow(Header, 1) - Header.Row
+
+'
+'------------------------------------------------------------------------------
+'                          COUNT THE ROWS OF A TABLE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the number of rows under a table's header, by its first column
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Header              As Range        'Header cell of the table
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Count from the header to the last row
+        Set Header = NamedRange(Name)
+        TableRows = LastRow(Header, 1) - Header.Row
+
 End Function
 
 Private Function ResultText(ByVal Table As Variant) As String
-    Dim I As Long, J As Long, Row As String
-    If IsEmpty(Table) Then Exit Function
-    For I = 1 To UBound(Table, 1)
-        Row = ""
-        For J = 1 To UBound(Table, 2)
-            If J > 1 Then Row = Row & ":"
-            Row = Row & Table(I, J)
-        Next J
-        If I > 1 Then ResultText = ResultText & SEP
-        ResultText = ResultText & Row
-    Next I
+
+'
+'------------------------------------------------------------------------------
+'                            WRITE A RESULT AS TEXT
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns a 1-based (n x k) result as "a:b:c; a:b:c", or "" when Empty
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim I                   As Long         'Row index
+    Dim J                   As Long         'Column index
+    Dim Row                 As String       'Text of a row
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Return "" for no result
+        If IsEmpty(Table) Then Exit Function
+    'Join the cells of each row, then the rows
+        For I = 1 To UBound(Table, 1)
+            Row = vbNullString
+            For J = 1 To UBound(Table, 2)
+                If J > 1 Then Row = Row & ":"
+                Row = Row & Table(I, J)
+            Next J
+            If I > 1 Then ResultText = ResultText & SEP
+            ResultText = ResultText & Row
+        Next I
+
 End Function
 
 Private Function JoinSorted(ByRef Items() As String, ByVal N As Long) As String
-    'Insertion sort by binary text; the lists here are short.
-    Dim I As Long, J As Long, T As String
-    For I = 2 To N
-        T = Items(I)
-        J = I - 1
-        Do While J >= 1
-            If StrComp(Items(J), T, vbBinaryCompare) <= 0 Then Exit Do
-            Items(J + 1) = Items(J)
-            J = J - 1
-        Loop
-        Items(J + 1) = T
-    Next I
-    For I = 1 To N
-        If I > 1 Then JoinSorted = JoinSorted & SEP
-        JoinSorted = JoinSorted & Items(I)
-    Next I
+
+'
+'------------------------------------------------------------------------------
+'                              SORT AND JOIN ROWS
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Sorts Items(1 To N) by binary text and joins them with SEP
+'
+' WHY THIS EXISTS
+'   Tables whose row order is not fixed are compared as sorted text
+'
+' INPUTS
+'   Items
+'     Rows to sort, 1-based; sorted in place
+'
+'   N
+'     Number of rows in Items
+'
+' RETURNS
+'   The sorted rows joined with SEP, or "" when N is 0
+'
+' BEHAVIOR
+'   Insertion sort with StrComp in binary mode, so equal rows keep their
+'   order
+'
+' ERROR POLICY
+'   None
+'
+' DEPENDENCIES
+'   None
+'
+' NOTES
+'   Insertion sort is enough: the lists here are short
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME         As String = "TEST_ImportAdapter.JoinSorted"
+
+    Dim I                   As Long         'Item being placed
+    Dim J                   As Long         'Position being compared
+    Dim T                   As String       'Item being placed
+
+'------------------------------------------------------------------------------
+' SORT
+'------------------------------------------------------------------------------
+    'Insert each item after the last one not greater
+        For I = 2 To N
+            T = Items(I)
+            J = I - 1
+            Do While J >= 1
+                If StrComp(Items(J), T, vbBinaryCompare) <= 0 Then Exit Do
+                Items(J + 1) = Items(J)
+                J = J - 1
+            Loop
+            Items(J + 1) = T
+        Next I
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Join the sorted items
+        For I = 1 To N
+            If I > 1 Then JoinSorted = JoinSorted & SEP
+            JoinSorted = JoinSorted & Items(I)
+        Next I
+
 End Function
 
 Private Function StatusPrefix(ByVal State As String, ByVal RunId As String) As String
-    StatusPrefix = State & ": " & RunId & ", "
+
+'
+'------------------------------------------------------------------------------
+'                            BUILD A STATUS PREFIX
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the start of a status cell: "<State>: <RunId>, "
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Join the state and the run ID
+        StatusPrefix = State & ": " & RunId & ", "
+
 End Function
 
 Private Sub ClearBody(ByVal Header As Range, ByVal Width As Long)
-    Dim Last As Long
-    Last = LastRow(Header, Width)
-    If Last > Header.Row Then Header.Offset(1, 0).Resize(Last - Header.Row, Width).ClearContents
+
+'
+'------------------------------------------------------------------------------
+'                          EMPTY THE BODY OF A TABLE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Clears the cells below a header, across Width columns, to the last row
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Last                As Long         'Last row of the table
+
+'------------------------------------------------------------------------------
+' CLEAR
+'------------------------------------------------------------------------------
+    'Clear the rows below the header, if any
+        Last = LastRow(Header, Width)
+        If Last > Header.Row Then Header.Offset(1, 0).Resize(Last - Header.Row, Width).ClearContents
+
 End Sub
 
 Private Function MaxOf(ByVal A As Long, ByVal B As Long) As Long
-    If A > B Then MaxOf = A Else MaxOf = B
+
+'
+'------------------------------------------------------------------------------
+'                            TAKE THE GREATER VALUE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the greater of A and B
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Return the greater value
+        If A > B Then
+            MaxOf = A
+        Else
+            MaxOf = B
+        End If
+
 End Function
 
 Private Function Exact(ByVal Text As String) As Variant
-    Dim V As Variant
-    If Not CORE_ParseDecimal(Text, 28, V) Then
-        Err.Raise vbObjectError + 5, "TEST_ImportAdapter", "Not a decimal: " & Text
-    End If
-    Exact = V
+
+'
+'------------------------------------------------------------------------------
+'                          PARSE AN EXPECTED DECIMAL
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the exact Decimal of an expected amount
+'
+' ERROR POLICY
+'   Raises vbObjectError + 5 when Text is not a decimal
+'
+' UPDATED
+'   2026-12-05
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim V                   As Variant      'Parsed Decimal
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Parse the text, rejecting anything but a decimal
+        If Not CORE_ParseDecimal(Text, 28, V) Then
+            Err.Raise vbObjectError + 5, "TEST_ImportAdapter", "Not a decimal: " & Text
+        End If
+        Exact = V
+
 End Function

@@ -45,7 +45,7 @@ Option Private Module
 '------------------------------------------------------------------------------
     Private Const XL_MANUAL         As Long = -4135                 'xlCalculationManual
     Private Const LOG_WIDTH         As Long = 8                     'Columns of Log_Runs
-    Private Const SOURCE            As String = "WB_Common"         'Error source
+    Private Const ERR_SOURCE        As String = "WB_Common"         'Error source
 
     'Error numbers
     Private Const ERR_SETUP         As Long = 1401                  'Workbook setup error
@@ -117,11 +117,11 @@ Public Sub RequireNames(ByVal Pairs As Variant)
                 Set Target = ThisWorkbook.Names(CStr(Name)).RefersToRange
                 On Error GoTo 0
                 If Target Is Nothing Then
-                    Err.Raise vbObjectError + ERR_SETUP, SOURCE, _
+                    Err.Raise vbObjectError + ERR_SETUP, ERR_SOURCE, _
                         "Name " & Name & " is missing"
                 End If
                 If Target.Worksheet.CodeName <> Pairs(PairIndex) Then
-                    Err.Raise vbObjectError + ERR_SETUP, SOURCE, _
+                    Err.Raise vbObjectError + ERR_SETUP, ERR_SOURCE, _
                         "Name " & Name & " is not on " & Pairs(PairIndex)
                 End If
             Next Name
@@ -531,7 +531,7 @@ Public Sub WriteTable(ByVal Name As String, ByVal Data As Variant)
 '------------------------------------------------------------------------------
     'Require the width of the header
         If UBound(Data, 2) <> Width Then
-            Err.Raise vbObjectError + ERR_SETUP, SOURCE, _
+            Err.Raise vbObjectError + ERR_SETUP, ERR_SOURCE, _
                 Name & " has " & Width & " columns, not " & UBound(Data, 2)
         End If
     'Write the rows as text
