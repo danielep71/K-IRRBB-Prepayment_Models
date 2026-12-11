@@ -66,12 +66,23 @@ class Collect(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertIn('TEST_Harness', [c.name for c in test])
 
+    def test_examples_are_in_the_test_build_only(self) -> None:
+        files = {**VALID, 'examples/EXAMPLE_Demo.bas': module('EXAMPLE_Demo'), 'examples/README.md': 'guide\n'}
+        prod, errors = components.collect(layout.PRODUCTION, files)
+        self.assertEqual(errors, [])
+        self.assertNotIn('EXAMPLE_Demo', [c.name for c in prod])
+        test, errors = components.collect(layout.TEST, files)
+        self.assertEqual(errors, [])
+        self.assertIn('EXAMPLE_Demo', [c.name for c in test])
+        self.assertIn('| `examples/` (`EXAMPLE_`) | | ✅ |', CONTRACT)
+
     def assert_error(self, files: dict[str, str], fragment: str) -> None:
         _, errors = components.collect(layout.TEST, {**VALID, **files})
         self.assertTrue(any(fragment in e for e in errors), errors)
 
     def test_rejections(self) -> None:
         self.assert_error({'src/core/Math.bas': module('Math')}, 'must start with CORE_')
+        self.assert_error({'examples/Rates.bas': module('Rates')}, 'must start with EXAMPLE_')
         self.assert_error({'src/core/CORE_X.bas': module('CORE_Y')}, 'Attribute VB_Name')
         self.assert_error({'src/core/CORE_X.bas': 'Option Explicit\n'}, 'Attribute VB_Name')
         self.assert_error({'src/core/CORE_X.bas': module('CORE_X', "' café\n")}, 'ASCII')
@@ -197,6 +208,37 @@ class Fixtures(unittest.TestCase):
         self.assertIn('TEST_Fixtures', [c.name for c in committed])
 
 
+class NameCasing(unittest.TestCase):
+    """The VBE keeps one casing per name, so a build may spell each name only one way."""
+
+    def test_two_spellings_are_rejected(self) -> None:
+        errors = components.case_errors({'src/core/CORE_A.bas': 'Private Const CONTROLS As String = "x"\n',
+                                         'src/core/CORE_B.bas': 'Dim Controls As Collection\n'})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn('CONTROLS (CORE_A) and Controls (CORE_B)', errors[0])
+        self.assertTrue(components.case_errors({'a.bas': 'x = Err.Source\ny = SOURCE\n'}))
+
+    def test_strings_comments_and_literals_are_ignored(self) -> None:
+        text = ('Attribute VB_Name = "CORE_A"\nDim Controls As Long\nx = "controls ""CONTROLS"""  \'CONTROLS\n'
+                'Rem controls\ny = &HFF + &hff + 1E5 + 1e5\nControls = 1 \' Controls\n')
+        self.assertEqual(components.case_errors({'src/core/CORE_A.bas': text}), [])
+
+    def test_every_build_spells_each_name_one_way(self) -> None:
+        files = {path.relative_to(ROOT).as_posix(): path.read_text(encoding='ascii')
+                 for folder, (ext, _, _) in components.SOURCES.items() for path in (ROOT / folder).glob(f'*{ext}')}
+        data = {path.relative_to(ROOT).as_posix(): path.read_bytes()
+                for folder in (vba_fixtures.FIXTURES, vba_fixtures.EXPECTED)
+                for path in (ROOT / folder).rglob('*') if path.is_file()}
+        for build in layout.BUILDS:
+            found, errors = components.collect(build, files)
+            self.assertEqual(errors, [], build)
+            texts = {c.path: files[c.path] for c in found}
+            if build == layout.TEST:
+                texts.update({f'generated/{name}.bas': text
+                              for name, text in vba_fixtures.generate(data, '0' * 40).items()})
+            self.assertEqual(components.case_errors(texts), [], build)
+
+
 class Stage(unittest.TestCase):
     def test_stage_test_build_adds_fixture_modules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -217,6 +259,279 @@ class Stage(unittest.TestCase):
             self.assertNotIn('shTests', manifest)
             with self.assertRaises(SystemExit):
                 components.stage(layout.PRODUCTION, 'HEAD', out)
+
+
+class ImportSourceOrder(unittest.TestCase):
+    """WB_Import checks the workbook before any file access (workbook contract, defined names; W10)."""
+
+    SOURCE = (ROOT / 'src/workbook/WB_ImportAdapter.bas').read_text(encoding='ascii')
+
+    def body(self, signature: str) -> str:
+        start = self.SOURCE.index(signature)
+        return self.SOURCE[start:self.SOURCE.index('\nEnd ', start)]
+
+    @staticmethod
+    def code(body: str) -> str:
+        return '\n'.join(line for line in body.splitlines() if not line.lstrip().startswith("'"))
+
+    def test_preflight_comes_before_dialogs_and_reads(self) -> None:
+        code = self.code(self.body('Public Sub WB_Import()'))
+        preflight = code.index('WB_ImportPreflight()')
+        for access in ('GetOpenFilename', 'ReadFile '):
+            self.assertLess(preflight, code.index(access), access)
+        self.assertRegex(code[preflight:code.index('GetOpenFilename')], r'If Len\(Setup\) > 0 Then[^\n]*\n[^\n]*\n\s*Exit Sub')
+
+    def test_preflight_checks_every_name(self) -> None:
+        self.assertIn('CheckNames', self.code(self.body('Public Function WB_ImportPreflight()')))
+
+    def test_capacity_is_checked_before_the_commit_and_the_writes(self) -> None:
+        code = self.code(self.body('Public Function WB_ImportBytes('))
+        capacity = code.index('Stage = "capacity"')
+        self.assertLess(code.index('PREPAY_ValidateImport('), capacity)
+        self.assertNotIn('PREPAY_Import(', code)
+        for later in ('PREPAY_CommitImport', 'WriteTable'):
+            self.assertLess(capacity, code.index(later), later)
+
+
+class PreparedDatasetDiscard(unittest.TestCase):
+    """An argument error must not leave an earlier prepared dataset to commit."""
+
+    SOURCE = (ROOT / 'src/modules/PREPAY_Dataset.bas').read_text(encoding='ascii')
+
+    def code(self, signature: str) -> str:
+        start = self.SOURCE.index(signature)
+        body = self.SOURCE[start:self.SOURCE.index('\nEnd ', start)]
+        return '\n'.join(line for line in body.splitlines() if not line.lstrip().startswith("'"))
+
+    def test_discard_comes_before_every_argument_check(self) -> None:
+        for signature, first_check in (
+                ('Public Function PREPAY_Import(', 'Fail '),
+                ('Private Function ValidateAndStage(', 'CheckBytes ')):
+            code = self.code(signature)
+            self.assertLess(code.index('CORE_DatasetDiscard'), code.index(first_check), signature)
+
+
+
+class ClearAdapterTables(unittest.TestCase):
+    """The clear empties every table of the result sheets and Findings, and names each."""
+
+    RESULT_SHEETS = ('Calibration', 'Backtest', 'CashFlows', 'EVE', 'Gap', 'Measures')
+    CLEAR = (ROOT / 'src/workbook/WB_ClearAdapter.bas').read_text(encoding='ascii')
+    COMMON = (ROOT / 'src/workbook/WB_Common.bas').read_text(encoding='ascii')
+
+    @staticmethod
+    def quoted(source: str, signature: str) -> list[str]:
+        start = source.index(signature)
+        body = source[start:source.index('\nEnd ', start)]
+        code = '\n'.join(line for line in body.splitlines() if not line.lstrip().startswith("'"))
+        return re.findall(r'"([^"]+)"', code)
+
+    def layout_tables(self) -> list[str]:
+        by_tab = {sheet.tab: sheet for sheet in layout.SHEETS}
+        return [table.name for tab in self.RESULT_SHEETS for table in by_tab[tab].tables]
+
+    def test_result_sheets_match_the_contract(self) -> None:
+        self.assertEqual(self.quoted(self.COMMON, 'Public Function ResultSheets()'), list(self.RESULT_SHEETS))
+
+    def test_clear_lists_every_result_table(self) -> None:
+        self.assertEqual(self.quoted(self.CLEAR, 'Private Function ResultTables()'), self.layout_tables())
+
+    def test_clear_checks_every_name_it_writes(self) -> None:
+        names = ' '.join(self.quoted(self.CLEAR, 'Private Sub CheckNames()')).split()
+        for name in self.layout_tables() + ['Findings_Rows', 'Findings_Summary', 'Findings_Status', 'Log_Runs',
+                                            *layout.RUN_NAMES, 'Build_Commit']:
+            self.assertIn(name, names)
+        for tab in self.RESULT_SHEETS:
+            self.assertIn(f'{tab}_Status', names)
+
+    def test_clear_keeps_the_dataset_and_append_only_areas(self) -> None:
+        code = '\n'.join(line for line in self.CLEAR.splitlines() if not line.lstrip().startswith("'"))
+        for kept in ('Import_', 'Reconciliation_', 'Parameters_', 'PREPAY_'):
+            self.assertNotIn(kept, code)
+
+
+class Launchers(unittest.TestCase):
+    """The double-click launchers call their scripts with parameters the scripts declare."""
+
+    LAUNCHERS = {'Build-Workbook.cmd': 'Build-Workbook.ps1', 'Certify-Workbook.cmd': 'Certify-Workbook.ps1',
+                 'Compare-Workbook.cmd': 'Export-Workbook.ps1'}
+
+    @staticmethod
+    def parameters(script: str) -> set[str]:
+        text = (ROOT / 'tools' / script).read_text(encoding='utf-8')
+        block = text[text.index('param('):text.index('\n)', text.index('param('))]
+        return set(re.findall(r'\]\$([A-Za-z]+)', block))
+
+    def test_every_launcher_is_listed(self) -> None:
+        self.assertEqual(sorted(path.name for path in (ROOT / 'tools').glob('*.cmd')), sorted(self.LAUNCHERS))
+
+    def test_launchers_are_ascii_and_pause_before_every_exit(self) -> None:
+        for name in self.LAUNCHERS:
+            lines = (ROOT / 'tools' / name).read_text(encoding='ascii').splitlines()
+            self.assertEqual(lines[:2], ['@echo off', 'setlocal EnableExtensions'], name)
+            self.assertEqual(lines[-1], 'exit /b %RC%', name)
+            for number, line in enumerate(lines):
+                if line.strip().startswith('exit /b'):
+                    self.assertEqual(lines[number - 1].strip(), 'pause', f'{name}:{number + 1}')
+
+    def test_launchers_pass_only_declared_parameters(self) -> None:
+        for name, script in self.LAUNCHERS.items():
+            text = (ROOT / 'tools' / name).read_text(encoding='ascii')
+            self.assertIn(f'set "SCRIPT=%~dp0{script}"', text, name)
+            calls = [line for line in text.splitlines() if '-File "%SCRIPT%"' in line]
+            self.assertEqual(len(calls), 1, name)
+            passed = set(re.findall(r' -([A-Z][A-Za-z]+)', calls[0].split('-File "%SCRIPT%"')[1]))
+            self.assertTrue(passed, name)
+            self.assertLessEqual(passed, self.parameters(script), name)
+
+    def test_outputs_stay_in_the_ignored_build_folder(self) -> None:
+        ignored = (ROOT / '.gitignore').read_text(encoding='utf-8').splitlines()
+        self.assertIn('/build/', ignored)
+        for name in self.LAUNCHERS:
+            text = (ROOT / 'tools' / name).read_text(encoding='ascii')
+            targets = re.findall(r'set "(?:OUTPUT|OUT)=([^"]+)"', text)
+            if name != 'Certify-Workbook.cmd':    # its script chooses the record folder
+                self.assertTrue(targets, name)
+            for target in targets:
+                self.assertTrue(target.startswith('%CD%\\build\\'), f'{name}: {target}')
+                self.assertNotIn('..', target, name)
+
+    def test_conditional_assignments_are_grouped(self) -> None:
+        for name in self.LAUNCHERS:
+            for line in (ROOT / 'tools' / name).read_text(encoding='ascii').splitlines():
+                if line.startswith('if ') and '&&' in line:
+                    self.fail(f'{name}: group the command after the if in a block: {line}')
+
+    def test_echoed_values_are_quoted(self) -> None:
+        # A path holding ")" would end an enclosing block, and "&" would end the command.
+        for name in self.LAUNCHERS:
+            for line in (ROOT / 'tools' / name).read_text(encoding='ascii').splitlines():
+                if 'echo ' in line:
+                    shown = re.sub(r'"[^"]*"', '', line.split('echo ', 1)[1])
+                    for variable in re.findall(r'%([A-Z_]+)%', shown):
+                        self.assertEqual(variable, 'RC', f'{name}: quote %{variable}% in: {line}')
+
+    def test_python_is_the_probed_interpreter(self) -> None:
+        # The path of the interpreter that passed the version check, quoted at every use.
+        for name in self.LAUNCHERS:
+            text = (ROOT / 'tools' / name).read_text(encoding='ascii')
+            self.assertEqual(text.count('set "PY=%%b"'), 2, name)
+            self.assertNotRegex(text, r'set "PY=[a-z]', name)
+            self.assertEqual(text.count('%PY%'), text.count('"%PY%"'), name)
+
+    def test_pip_installs_verify_hashes(self) -> None:
+        for name in self.LAUNCHERS:
+            for line in (ROOT / 'tools' / name).read_text(encoding='ascii').splitlines():
+                if 'pip install' in line:
+                    self.assertIn('--require-hashes --only-binary=:all:', line, name)
+
+
+class CertifyRunner(unittest.TestCase):
+    """The evidence runner calls what the test build has and changes no security setting."""
+
+    RUNNER = (ROOT / 'tools/Certify-Workbook.ps1').read_text(encoding='utf-8')
+    HARNESS = (ROOT / 'tests/modules/TEST_Harness.bas').read_text(encoding='ascii')
+
+    def test_macros_it_runs_exist(self) -> None:
+        sources = {path.stem: path.read_text(encoding='ascii') for folder in ('src', 'tests/modules')
+                   for path in (ROOT / folder).rglob('*.bas')}
+        called = set(re.findall(r"\$Macro \+ '([A-Za-z_.]+)'", self.RUNNER))
+        self.assertEqual(called, {'PREPAY_DatasetRunId', 'TEST_Harness.TEST_Run'})
+        self.assertIn('Public Function PREPAY_DatasetRunId() As String', sources['PREPAY_Dataset'])
+        self.assertIn('Public Function TEST_Run(Optional ByVal InjectCase As String = "") As String',
+                      sources['TEST_Harness'])
+
+    def test_injected_case_and_summary_match_the_harness(self) -> None:
+        injected = re.search(r'Public Const INJECTED_CASE As String = "([^"]+)"', self.HARNESS)
+        assert injected is not None
+        self.assertIn(f"$InjectedCase = '{injected.group(1)}'", self.RUNNER)
+        self.assertIn('SummaryLine = Passed & " of " & Total & " PASS"', self.HARNESS)
+        self.assertIn('" (injected failure in " & InjectCase & ")"', self.HARNESS)
+        self.assertIn('"$Total of $Total PASS"', self.RUNNER)
+        self.assertIn('"$($Total - 1) of $Total PASS (injected failure in $InjectedCase)"', self.RUNNER)
+
+    def test_tests_table_columns_match_the_layout(self) -> None:
+        tables = {table.name: table for sheet in layout.SHEETS for table in sheet.tables}
+        self.assertEqual(tables['Tests_Cases'].headers, ('case_id', 'outcome', 'injected', 'message'))
+        self.assertIn("Names.Item('Tests_Status')", self.RUNNER)
+
+    def test_every_required_stage_is_recorded(self) -> None:
+        required = re.search(r'\$Required = @\((.*?)\)\n', self.RUNNER, re.S)
+        assert required is not None
+        self.assertEqual(re.findall(r"'([^']+)'", required.group(1)), [
+            '1 Clean build (Test)', '2 Compile (Test)', '3 Smoke run', '4 Failure path', '5 Cleanup',
+            '6 Source round trip (Test)', '1 Clean build (Production)', '2 Compile (Production)',
+            '6 Source round trip (Production)'])
+
+    def test_only_64_bit_excel_certifies(self) -> None:
+        self.assertIn("$Certified = $AllPass -and $Bitness -eq '64-bit'", self.RUNNER)
+        success = self.RUNNER[self.RUNNER.index('if ($Certified) {\n'):]
+        self.assertIn('exit 0', success[:success.index('}')])
+        self.assertEqual(self.RUNNER.count('exit 0'), 1)
+
+    def test_it_never_changes_security_settings(self) -> None:
+        code = '\n'.join(line for line in self.RUNNER.splitlines() if not line.lstrip().startswith('#'))
+        for forbidden in ('Set-ItemProperty', 'New-ItemProperty', 'Remove-ItemProperty', 'reg add', 'reg.exe'):
+            self.assertNotIn(forbidden, code)
+        self.assertNotIn('AutomationSecurity = 1', code)
+
+    def test_compile_stage_reaches_the_vbe_by_name(self) -> None:
+        # Windows PowerShell under strict mode did not expose the members of $Excel.VBE (#42).
+        stage = self.RUNNER[self.RUNNER.index('function Invoke-Compile'):]
+        stage = stage[:stage.index('\n}\n')]
+        self.assertIn("$Vbe = Get-ComValue $Project 'VBE'", stage)
+        self.assertNotIn('$Excel.VBE', self.RUNNER)
+        self.assertEqual(re.findall(r'\$(?:Vbe|Bars|Control)\.\w', stage), [])
+        # A collection returned without the unary comma is enumerated into its items.
+        for helper in ('Get-ComValue', 'Invoke-ComMethod'):
+            body = self.RUNNER[self.RUNNER.index(f'function {helper}('):]
+            self.assertIn('return ,([System.__ComObject].InvokeMember(', body[:body.index('\n}\n')])
+
+    def test_example_it_runs_exists_and_matches_its_summary(self) -> None:
+        example = (ROOT / 'examples/EXAMPLE_Rates.bas').read_text(encoding='ascii')
+        self.assertIn("$ExampleMacro = 'EXAMPLE_Rates.EXAMPLE_Rates_Run'", self.RUNNER)
+        self.assertIn('Public Function EXAMPLE_Rates_Run() As String', example)
+        self.assertIn("$ExampleExpected = 'EXAMPLE_Rates_Run: 4 of 4 as expected'", self.RUNNER)
+        self.assertIn('Private Const STEP_COUNT    As Long = 4 ', example)
+        self.assertIn('"EXAMPLE_Rates_Run: " & CStr(Passed) & " of " & CStr(STEP_COUNT) & " as expected"', example)
+        # The example has its own section; it is not a stage and does not change the result.
+        required = re.search(r'\$Required = @\((.*?)\)\n', self.RUNNER, re.S)
+        assert required is not None
+        self.assertNotIn('Example', required.group(1))
+        self.assertNotIn('Example', self.RUNNER[self.RUNNER.index('$AllPass ='):].split('\n', 1)[0])
+
+    def test_scripts_it_calls_exist(self) -> None:
+        for script in re.findall(r"Join-Path \$PSScriptRoot '([^']+)'", self.RUNNER):
+            self.assertTrue((ROOT / 'tools' / script).is_file(), script)
+
+
+class Examples(unittest.TestCase):
+    """Examples call only the facade entry points of docs/PUBLIC_API.txt (#44)."""
+
+    REGISTER = (ROOT / 'docs/PUBLIC_API.txt').read_text(encoding='utf-8')
+
+    @staticmethod
+    def code(text: str) -> str:
+        """The code of a module without comments and string literals."""
+        lines = []
+        for line in text.splitlines():
+            line = re.sub(r'"[^"]*"', '""', line)
+            lines.append(line.split("'", 1)[0])
+        return '\n'.join(lines)
+
+    def test_examples_call_only_registered_entry_points(self) -> None:
+        registered = set(re.findall(r'^(?:Function|Sub) (PREPAY_\w+)\(', self.REGISTER, re.M))
+        self.assertIn('PREPAY_CprFromSmm', registered)
+        examples = sorted((ROOT / 'examples').glob('*.bas'))
+        self.assertTrue(examples)
+        for path in examples:
+            code = self.code(path.read_text(encoding='ascii'))
+            used = set(re.findall(r'\b((?:CORE|WB|TEST|PREPAY)_\w+)', code))
+            self.assertTrue(used, path.name)
+            self.assertEqual(used - registered, set(), path.name)
+
+    def test_comments_and_strings_are_not_calls(self) -> None:
+        self.assertEqual(self.code('x = "CORE_A" \' WB_B\nPREPAY_C 1'), 'x = "" \nPREPAY_C 1')
 
 
 if __name__ == '__main__':

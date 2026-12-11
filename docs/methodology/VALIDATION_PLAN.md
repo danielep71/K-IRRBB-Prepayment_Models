@@ -1,6 +1,6 @@
 # Validation plan
 
-Status: **accepted on 2026-10-21 (issue #15)**, with every [decision](#decisions) as proposed. All twelve `DATA-*` cases are `Built (Python)` and run through `python tools/check.py` (#41); eleven also have VBA tests, including `DATA-REJECT-01` through the import adapter (#42). A VBA test harness (#42) and workbook build/export tooling (#43) exist, but no Windows Excel build, compile or run evidence exists. The remaining validation checks are planned. Rows marked "#72" cover the EVE and repricing-gap decisions accepted on 2026-10-21; rows marked "#49" cover RENEG successor reconciliation (D11), accepted on 2026-10-26.
+Status: **accepted on 2026-10-21 (issue #15)**, with every [decision](#decisions) as proposed. All twelve `DATA-*` cases are `Built (Python)` and run through `python tools/check.py` (#41); eleven also have VBA tests, including `DATA-REJECT-01` through the import adapter (#42). The five `RATE-*` cases are `Built (Python)` (#41), the two rate conversions also in VBA, and so are every `INC-*` case, `SCN-FLOOR-01`, `SCN-GAMMA-01`, the six EVE, repricing-gap and measure cases, every model case, every `CF-*` case, `SCN-BASE-01`, `SCN-MONO-01`, `SCN-LAYER-01` and every common case. A VBA test harness (#42) and workbook build/export tooling (#43) exist, but no Windows Excel build, compile or run evidence exists. The remaining validation checks are planned. Rows marked "#72" cover the EVE and repricing-gap decisions accepted on 2026-10-21; rows marked "#49" cover RENEG successor reconciliation (D11), accepted on 2026-10-26.
 
 This document is authoritative for what independent validation a prepayment implementation must pass before its results can be relied on: the evidence layers, the validation matrix, out-of-time testing, leakage, segmentation, edge cases and scenario sensitivity. Numerical cases are registered in [TEST_CASES.md](TEST_CASES.md); real-host evidence is defined in [EXCEL_EVIDENCE.md](../EXCEL_EVIDENCE.md). The models and data being validated are specified in the [model contracts](MODEL_CONTRACTS.md) and the [data contract](DATA_CONTRACT.md).
 
@@ -43,7 +43,7 @@ The estimation and test windows are set in the [model contracts](MODEL_CONTRACTS
 1. Estimate once on the estimation window and freeze the parameter set. A recalibration is a separate run, never part of the test.
 2. Each month end in the test window is a forecast origin. From each origin, project the loans in the point-in-time view with the frozen parameters and the market curve observed at the origin.
 3. Score per segment and currency, at horizons 1 to 12 months:
-   - bias and mean absolute error of monthly pool SMM, balance-weighted;
+   - bias (forecast minus realised, decision V7) and mean absolute error of monthly pool SMM, balance-weighted;
    - error of the cumulative prepaid amount over the horizon, as a share of the realised amount; when the realised amount is zero, the absolute error in currency units instead, with the pair classified `ZERO_REALISED`;
    - the same scores for `PM0`, so `PM1` is always compared with the benchmark.
 4. Score an (origin, horizon) pair only when the month end `h` months after the origin lies inside the data window. Every other pair is classified `INCOMPLETE` and reported with its count; it is never scored and never silently dropped.
@@ -106,13 +106,13 @@ Every case and check carries one status:
 | `Built (Python, VBA)` | Both of the above |
 | `Executed (Excel)` | Passed in an Excel evidence record for the candidate commit, linked |
 
-Today every `DATA-*` case is `Built (Python)`, all of which except `DATA-PIT-02` are `Built (Python, VBA)`, `RATE-CONV-01` and `RATE-CONV-02` are `Built (VBA)`, and every other case is `Registered`. A status is raised only in the change that delivers it.
+Today every case of the register is `Built (Python)` (#41); every `DATA-*` case except `DATA-PIT-02`, `RATE-CONV-01` and `RATE-CONV-02` are also `Built (Python, VBA)`, and `Executed (Excel)` in the Excel evidence [record of `4024d25`](https://github.com/danielep71/K-IRRBB-Prepayment_Models/issues/42#excel-evidence--2026-12-11) (#42). A status is raised only in the change that delivers it.
 
 ## Future scope
 
 Delivery is tracked in the open prototype-setup milestone:
 
-1. #41 delivers independent fixtures, expected files and offline references. All DATA cases are built; the remaining register still needs independent references (decision V4).
+1. #41 delivers independent fixtures, expected files and offline references. Every case of the register has one; the references use the Python standard library only, without the NumPy/SciPy that decision V4 allows.
 2. #42 delivers VBA and the harness. The registry and failure-injection path exist; the remaining W6 operations, accepted-case alignment and real Excel execution are outstanding.
 3. #43 delivers the workbook builder and source round-trip tools. Offline checks pass; Windows Excel build/export/compare evidence is outstanding.
 4. The first complete Excel evidence record must identify one candidate commit and the required host; no release readiness follows from source delivery.
@@ -127,3 +127,4 @@ Delivery is tracked in the open prototype-setup milestone:
 | V4 | Reference tooling | Python with pinned NumPy/SciPy, offline only, never a runtime dependency | Accepted 2026-10-21 |
 | V5 | `PM1` fit tolerance | Parameters `rel 1e-6` and objective `rel 1e-9` against the independent optimiser | Accepted 2026-10-21 |
 | V6 | Status vocabulary | The four statuses above | Accepted 2026-10-21 |
+| V7 | Score signs | Bias is forecast minus realised; the cumulative prepaid error is (forecast - realised) / realised, both positive when the model over-forecasts | Accepted 2026-11-28 (#41) |

@@ -1,13 +1,13 @@
 # Workbook contract
 
-Status: **accepted on 2026-10-26 (issue #38)**, with decisions W1–W10 as proposed; W11–W13 decided on 2026-10-28 (#42). The builder (#43) and the import adapter (module `WB_ImportAdapter`, entry point `WB_Import`; #42) are committed; none of it has been compiled or run in Excel.
+Status: **accepted on 2026-10-26 (issue #38)**, with decisions W1–W10 as proposed; W11–W13 decided on 2026-10-28 and W14 on 2026-12-05 (#42). The builder (#43), the import adapter (module `WB_ImportAdapter`, entry point `WB_Import`), the clear adapter (module `WB_ClearAdapter`, entry point `WB_ClearOutputs`) and their shared helpers (`WB_Common`; #42) are committed; they compile and pass the harness in the Excel evidence [record of `4024d25`](https://github.com/danielep71/K-IRRBB-Prepayment_Models/issues/42#excel-evidence--2026-12-11).
 
 This document is authoritative for the layout of the future analysis workbook: sheet order, names and CodeNames, defined names, the input, parameter, result and diagnostics areas, and which areas the toolkit writes. What is calculated is specified in the [data contract](methodology/DATA_CONTRACT.md) and the [model contracts](methodology/MODEL_CONTRACTS.md); the code boundaries are in [repository structure](REPOSITORY_STRUCTURE.md); what a real Excel run must record is in [Excel evidence](EXCEL_EVIDENCE.md).
 
 ## Principles
 
 - **Built, never committed.** The owner decided on 2026-10-21 (#43) that the macro-free template is generated at build time by a committed builder script and never committed. The builder (#43) creates the template, imports the exported VBA of one commit and saves the `.xlsm` outside the checkout or in a Git-ignored location. No `.xlsx`, `.xlsm` or `.xlsb` file enters Git.
-- **Datasets never on worksheets.** The three input files are streamed by VBA file input into memory (data decision D1). Worksheets hold run settings, behavioural assumptions, lineage, findings, reconciliation, parameter sets, results and diagnostics only.
+- **Datasets never on worksheets.** The three input files are read by VBA file input into memory, never through a worksheet (data decision D1); each file is read whole (W10). Worksheets hold run settings, behavioural assumptions, lineage, findings, reconciliation, parameter sets, results and diagnostics only.
 - **No model formulas on sheets.** Every calculated value is written by VBA through the facade. Toolkit-written areas contain values only; input areas use data validation only. Conditional formats and charts may read written values.
 - **Adapters own the sheets.** Only `WB_` modules in `src/workbook/` read or write worksheets. They address sheets by CodeName and ranges by defined name, never by tab name or hard-coded address. `CORE_` and `PREPAY_` modules never touch a workbook object.
 - **No partial results.** An operation validates first, calculates in memory, then clears and writes all of its result areas. On failure it writes none of them and marks them `FAILED`; earlier results are never presented as current. [Status and staleness](#status-and-staleness) sets which areas a failure clears and which it keeps.
@@ -124,17 +124,19 @@ Every result row that depends on parameters carries the parameter-set ID; layers
 | `WB_Backtest` | In-memory dataset; the parameter sets of `calibration_run_id` | `Backtest`, `Findings`, `Log` | A test window |
 | `WB_Project` | In-memory dataset; the parameter sets of `calibration_run_id`; `Settings`, `Assumptions`, `Scenarios` | `CashFlows`, `EVE`, `Gap`, `Measures`, `Findings`, `Log` | Current import |
 | `WB_Export` | The parameter sets of `calibration_run_id` or the current results | CSV in a user-selected folder (M10); `Log` | Current results |
-| `WB_ClearOutputs` | — | Clears every result area and `Findings`; marks them `STALE`. Keeps `Import`, `Reconciliation`, `Parameters` and `Log` | — |
+| `WB_ClearOutputs` | — | Clears every result area and `Findings`; marks them `STALE`; `Log`. Keeps `Import`, `Reconciliation`, `Parameters`, the earlier `Log` rows and the in-memory dataset | — |
 
 Names are fixed by W6; the facade signatures they call are recorded in the facade register (#39). Every entry point saves `Calculation`, `EnableEvents`, `ScreenUpdating` and `DisplayAlerts` and restores them on every exit path, as stage 3 of [Excel evidence](EXCEL_EVIDENCE.md#required-stages) checks.
 
 **Import.** `WB_Import` asks for the three files and reads each whole, read-only; a cancelled selection changes and logs nothing. Before reading, it checks every name it uses and the attestation. Its outcome is `ACCEPTED` (no error), `REJECTED` (an error in the data or control totals; the accepted dataset is unchanged) or `FAILED` (a missing name, a setting that is not text in the file format, or a VBA error; `Findings` is cleared). `Findings_Rows` lists errors, then warnings, each with its code, file, line, the key of a line-0 finding (`E12` month end, `W01` loan and month end, `E17` key) and the rule's wording; an `E17` message names the measure. `Import_Lineage` records the run ID, timestamp, commit, the selected file names, the run settings of the data contract's lineage, the number of control-total rows and the warnings by code; `Import_Counts` gives each file's size, SHA-256 and counts; `Reconciliation_Controls` lists every compared measure with `MATCH` or `DIFFER`. Every value the toolkit writes is text in the file format, so no value depends on the host locale or loses a decimal. `Log_Runs` records the outcome, whether the Excel state was restored and the first error.
 
+**Clear (W14).** `WB_ClearOutputs` checks every name it uses, then empties every table of the result sheets and both `Findings` tables, marks `Findings` and every result sheet `STALE` and appends one `Log` row. Its run ID is `CLEAR-yyyymmdd-hhnnss` (W13), and `Run_Status`, `Run_ID` and `Run_Operation` describe the clear. Its outcome is `CLEARED`, with `Run_Status` `CURRENT`, or `FAILED` (a VBA error after the names were checked), with `Findings`, every result sheet and `Run_Status` `FAILED`, since a table may be partly cleared. A missing or misplaced name stops it before anything is written or logged. It reads no file and never changes `Import`, `Reconciliation`, `Parameters`, the earlier `Log` rows or the accepted dataset.
+
 **In-memory dataset (W7).** The accepted dataset lives in memory for the Excel session only; the workbook keeps its lineage, not its rows. After the workbook is reopened or the VBA project is reset, operations that need the dataset stop and ask for a new import. A re-import of the same files is recognised by the SHA-256 fingerprints in `Import_Lineage`.
 
 ## Status and staleness
 
-`Run_Status` and each `<Sheet>_Status` hold one of `CURRENT`, `STALE` or `FAILED`, then the run ID and the timestamp. A run ID is the operation and the host local start time (D8), `IMPORT-yyyymmdd-hhnnss` for an import, with `-2`, `-3`, ... when `Log_Runs` already holds that ID (W13).
+`Run_Status` and each `<Sheet>_Status` hold one of `CURRENT`, `STALE` or `FAILED`, then the run ID and the timestamp. A run ID is the operation and the host local start time (D8), `IMPORT-yyyymmdd-hhnnss` for an import and `CLEAR-yyyymmdd-hhnnss` for a clear (W14), with `-2`, `-3`, ... when `Log_Runs` already holds that ID (W13).
 
 - A successful import makes `Import`, `Findings` and `Reconciliation` `CURRENT` and every result sheet `STALE`. A rejected import keeps the previously accepted dataset and lineage and marks every result sheet `STALE`, as `DATA-REJECT-01` requires.
 - Areas fall into four kinds, each with its own failure rule:
@@ -155,7 +157,7 @@ Stage 1 of [Excel evidence](EXCEL_EVIDENCE.md#required-stages) requires every co
 | `src/classes/` and `src/forms/`, when introduced | ✅ | ✅ |
 | `tests/modules/` (`TEST_`) and the `Tests` sheet | | ✅ |
 | `TEST_Fixtures` and `TEST_FixtureData<n>`, generated at staging from `tests/fixtures/` and `tests/expected/` and never committed, so the tests read no file (W10; #42) | | ✅ |
-| `examples/` | | |
+| `examples/` (`EXAMPLE_`) | | ✅ |
 
 `tools/components.py stage` derives the expected component list of each build from the commit, and `tools/Build-Workbook.ps1` fails on any missing, extra or changed component, on code in a document module and on a non-default reference; `tools/Export-Workbook.ps1` and `tools/components.py compare` check the same list in stage 6. CodeNames and defined names are set by `tools/build_template.py` from `tools/workbook_layout.py`, which offline tests keep in line with this contract ([tooling](../tools/README.md#workbook-build)).
 
@@ -174,12 +176,13 @@ Under W10, the workbook reads exactly three user-selected CSV files, read-only, 
 | W5 | Parameter sets in the workbook | Append-only `Parameters` sheet; the toolkit never edits or deletes a set; a result whose set is missing is `STALE` | Accepted 2026-10-26 (#38) |
 | W6 | Entry points | `WB_Import`, `WB_Calibrate`, `WB_Backtest`, `WB_Project`, `WB_Export`, `WB_ClearOutputs`; harness entry point named by #42 | Accepted 2026-10-26 (#38) |
 | W7 | Dataset persistence | In memory for the session only; re-import after reopening, recognised by fingerprint | Accepted 2026-10-26 (#38) |
-| W8 | Test build | A separate build with `tests/modules/` and the `Tests` sheet; production excludes both | Accepted 2026-10-26 (#38) |
+| W8 | Test build | A separate build with `tests/modules/` and the `Tests` sheet; production excludes both. The test build also holds the examples of `examples/` (`EXAMPLE_`), so that they run against the same components as the tests; production excludes them | Accepted 2026-10-26 (#38); examples added 2026-12-11 (#44) |
 | W9 | Event handlers | None; staleness detected by input fingerprints at the next operation | Accepted 2026-10-26 (#38) |
 | W10 | File access | Three user-selected CSV inputs, read-only; CSV exports to a user-selected folder; nothing else | Accepted 2026-10-26 (#38) |
 | W11 | Input cells | Formatted as Text and read as typed, in the file format; a control-total cell holding a number or date value makes its row invalid | Decided 2026-10-28 (#42) |
 | W12 | Outcomes in the lineage | Table `Import_Outcomes` on `Import`: as_of_date (`t-1`), segment, currency, outcome, loan_months, balance | Decided 2026-10-28 (#42) |
 | W13 | Run ID | Operation and host local start time, `IMPORT-yyyymmdd-hhnnss`, with a `-n` suffix when `Log_Runs` already holds the ID | Decided 2026-10-28 (#42) |
+| W14 | Clear | Operation `CLEAR`, run ID `CLEAR-yyyymmdd-hhnnss` under W13; `Log` outcome `CLEARED` or `FAILED`; `Run_Status`, `Run_ID` and `Run_Operation` describe the clear, `CURRENT` or `FAILED` | Decided 2026-12-05 (#42) |
 
 ## Not covered
 

@@ -1,0 +1,112 @@
+{
+  "case": "CF-RESET-01",
+  "provenance": {
+    "tool": "hand computation; tests/reference/derive_cashflows.py (Python 3.13 standard library: fractions, decimal)",
+    "steps": "Hand construction; values exact in rationals by the derivation. R1: RESET until 2024-06-15, linear every 3 months: scheduled 108,000 / 36 = 3,000 in April 2024, prepayments 0.05 x 105,000 = 5,250 (April) and 0.1 x 99,750 = 9,975 (May) on the balance after scheduled principal, and the remaining 89,775 leaves as repricing principal in June 2024, the month of the reset; nothing is projected after it. R2: FLOAT bullet resetting every 3 months from origination (2023-01-15): the reset of 2024-01-15 falls before the as-of date and has happened, so the next reset is April 2024 and 50,000 x 0.95 x 0.9 = 42,750 reprices then. R3: RESET past its fixed_until (2023-11-15), resetting every 12 months: next reset November 2024; scheduled 80,000 / 32 = 2,500 in July (linear, every 6 months); prepayments in July, August and October; repricing in November. R4: FLOAT whose next reset (June 2024) falls after its maturity (April 2024): final repayment at maturity, no repricing. R5: RESET whose fixed period ended on 2024-01-10, inside the as-of month and before the as-of date: that reset has happened, so the next is July 2024 (every 6 months) and 30,000 x 0.9 = 27,000 reprices then. R6: FLOAT originated 2022-11-15, resetting every 3 months from origination (February, May, August, November): the next reset is February 2024 and the whole 40,000 reprices in the first projected month; counting resets from the as-of date or from calendar quarters would give April 2024. Interest at client_rate / 12 on the opening balance in every projected month, the reset month included. Decision M22: in the reset month scheduled principal and prepayment are projected as in any month and the remaining balance reprices; a reset in the maturity month is the final repayment. R7: RESET annuity paid monthly at 0.024 (j = 0.002), fixed until 2024-05-15, 208 payments left in February 2024: prepayment 0.02 x (opening - scheduled) in March; in May, the reset month, scheduled principal 574.02..., prepayment 0.05 x (145,284.80... - 574.02...) = 7,235.53... and the remaining 137,475.24... reprices. R8: FLOAT linear paid monthly, resetting every 6 months from origination (2023-03-15; the September 2023 reset has happened): scheduled 54,000 / 50 = 1,080 in February and 52,920 / 49 = 1,080 in March, the reset month, where 0.1 x (52,920 - 1,080) = 5,184 is prepaid and 46,656 reprices. R9: FLOAT linear paid monthly whose next reset (July 2024, every 6 months from 2023-07-15) is its maturity month: 10,000 a month, prepayment 0.05 x 30,000 = 1,500 in April, then 28,500 / 3 = 9,500 a month; in July the final repayment of 9,500 leaves nothing to prepay at SMM 0.1 and nothing reprices. R10: RESET bullet whose fixed_until is in its maturity month (June 2024): prepayment 0.02 x 25,000 = 500 in May and the final repayment of 24,500 in June, with SMM 0.1 that month and no repricing. R11: RESET annuity paid every 3 months (M21: periodic rate 0.04 x 3 / 12 = 0.01) whose reset (2024-04-15) is a payment month: prepayment 0.02 x 200,000 = 4,000 in February; in April scheduled principal 196,000 x 0.01 / (1.01^33 - 1) = 5,042.57..., prepayment 0.05 x (196,000 - 5,042.57...) = 9,547.87... and the remaining 181,409.55... reprices. FLOAT resets are counted from origination, the only date the register gives for them, and RESET resets from fixed_until.",
+    "date": "2026-11-28",
+    "producer": "Daniele Penza"
+  },
+  "tolerance": "abs 1e-8",
+  "fixture": "CF-RESET-01",
+  "loans": {
+    "R1": {
+      "months": ["2024-02-29", "2024-03-31", "2024-04-30", "2024-05-31", "2024-06-30"],
+      "opening": ["108000", "108000", "108000", "99750", "89775"],
+      "interest": ["315", "315", "315", "290.9375", "261.84375"],
+      "scheduled": ["0", "0", "3000", "0", "0"],
+      "prepaid": ["0", "0", "5250", "9975", "0"],
+      "repricing": ["0", "0", "0", "0", "89775"],
+      "closing": ["108000", "108000", "99750", "89775", "0"]
+    },
+    "R2": {
+      "months": ["2024-02-29", "2024-03-31", "2024-04-30"],
+      "opening": ["50000", "47500", "42750"],
+      "interest": ["170.833333333333333333333333333", "162.291666666666666666666666667", "146.0625"],
+      "scheduled": ["0", "0", "0"],
+      "prepaid": ["2500", "4750", "0"],
+      "repricing": ["0", "0", "42750"],
+      "closing": ["47500", "42750", "0"]
+    },
+    "R3": {
+      "months": ["2024-02-29", "2024-03-31", "2024-04-30", "2024-05-31", "2024-06-30", "2024-07-31", "2024-08-31", "2024-09-30", "2024-10-31", "2024-11-30"],
+      "opening": ["80000", "80000", "80000", "80000", "80000", "80000", "75950", "75190.5", "75190.5", "71430.975"],
+      "interest": ["186.666666666666666666666666667", "186.666666666666666666666666667", "186.666666666666666666666666667", "186.666666666666666666666666667", "186.666666666666666666666666667", "186.666666666666666666666666667", "177.216666666666666666666666667", "175.4445", "175.4445", "166.672275"],
+      "scheduled": ["0", "0", "0", "0", "0", "2500", "0", "0", "0", "0"],
+      "prepaid": ["0", "0", "0", "0", "0", "1550", "759.5", "0", "3759.525", "0"],
+      "repricing": ["0", "0", "0", "0", "0", "0", "0", "0", "0", "71430.975"],
+      "closing": ["80000", "80000", "80000", "80000", "80000", "75950", "75190.5", "75190.5", "71430.975", "0"]
+    },
+    "R4": {
+      "months": ["2024-02-29", "2024-03-31", "2024-04-30"],
+      "opening": ["20000", "18000", "18000"],
+      "interest": ["83.3333333333333333333333333333", "75", "75"],
+      "scheduled": ["0", "0", "18000"],
+      "prepaid": ["2000", "0", "0"],
+      "repricing": ["0", "0", "0"],
+      "closing": ["18000", "18000", "0"]
+    },
+    "R5": {
+      "months": ["2024-02-29", "2024-03-31", "2024-04-30", "2024-05-31", "2024-06-30", "2024-07-31"],
+      "opening": ["30000", "30000", "27000", "27000", "27000", "27000"],
+      "interest": ["97.5", "97.5", "87.75", "87.75", "87.75", "87.75"],
+      "scheduled": ["0", "0", "0", "0", "0", "0"],
+      "prepaid": ["0", "3000", "0", "0", "0", "0"],
+      "repricing": ["0", "0", "0", "0", "0", "27000"],
+      "closing": ["30000", "27000", "27000", "27000", "27000", "0"]
+    },
+    "R6": {
+      "months": ["2024-02-29"],
+      "opening": ["40000"],
+      "interest": ["150"],
+      "scheduled": ["0"],
+      "prepaid": ["0"],
+      "repricing": ["40000"],
+      "closing": ["0"]
+    },
+    "R7": {
+      "months": ["2024-02-29", "2024-03-31", "2024-04-30", "2024-05-31"],
+      "opening": ["150000", "149417.765410440511863647371445", "145857.67902466786665600159688", "145284.804484948904015688024089"],
+      "interest": ["300", "298.835530820881023727294742889", "291.715358049335733312003193759", "290.569608969897808031376048179"],
+      "scheduled": ["582.234589559488136352628555274", "583.399058738607112625333812384", "572.874539718962640313572790409", "574.02028879840056559419993599"],
+      "prepaid": ["0", "2976.68732703403809502044075265", "0", "7235.53920980752517250469120766"],
+      "repricing": ["0", "0", "0", "137475.244986342978277589132946"],
+      "closing": ["149417.765410440511863647371445", "145857.67902466786665600159688", "145284.804484948904015688024089", "0"]
+    },
+    "R8": {
+      "months": ["2024-02-29", "2024-03-31"],
+      "opening": ["54000", "52920"],
+      "interest": ["216", "211.68"],
+      "scheduled": ["1080", "1080"],
+      "prepaid": ["0", "5184"],
+      "repricing": ["0", "46656"],
+      "closing": ["52920", "0"]
+    },
+    "R9": {
+      "months": ["2024-02-29", "2024-03-31", "2024-04-30", "2024-05-31", "2024-06-30", "2024-07-31"],
+      "opening": ["60000", "50000", "40000", "28500", "19000", "9500"],
+      "interest": ["250", "208.333333333333333333333333333", "166.666666666666666666666666667", "118.75", "79.1666666666666666666666666667", "39.5833333333333333333333333333"],
+      "scheduled": ["10000", "10000", "10000", "9500", "9500", "9500"],
+      "prepaid": ["0", "0", "1500", "0", "0", "0"],
+      "repricing": ["0", "0", "0", "0", "0", "0"],
+      "closing": ["50000", "40000", "28500", "19000", "9500", "0"]
+    },
+    "R10": {
+      "months": ["2024-02-29", "2024-03-31", "2024-04-30", "2024-05-31", "2024-06-30"],
+      "opening": ["25000", "25000", "25000", "25000", "24500"],
+      "interest": ["64.5833333333333333333333333333", "64.5833333333333333333333333333", "64.5833333333333333333333333333", "64.5833333333333333333333333333", "63.2916666666666666666666666667"],
+      "scheduled": ["0", "0", "0", "0", "24500"],
+      "prepaid": ["0", "0", "0", "500", "0"],
+      "repricing": ["0", "0", "0", "0", "0"],
+      "closing": ["25000", "25000", "25000", "24500", "0"]
+    },
+    "R11": {
+      "months": ["2024-02-29", "2024-03-31", "2024-04-30"],
+      "opening": ["200000", "196000", "196000"],
+      "interest": ["666.666666666666666666666666667", "653.333333333333333333333333333", "653.333333333333333333333333333"],
+      "scheduled": ["0", "0", "5042.57781210057857549278673784"],
+      "prepaid": ["4000", "0", "9547.87110939497107122536066311"],
+      "repricing": ["0", "0", "181409.551078504450353281852599"],
+      "closing": ["196000", "196000", "0"]
+    }
+  }
+}
