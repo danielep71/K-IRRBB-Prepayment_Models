@@ -45,6 +45,7 @@ SOURCES = {
     'src/workbook': ('.bas', 'WB_', layout.BUILDS),
     'src/classes': ('.cls', '', layout.BUILDS),
     'tests/modules': ('.bas', 'TEST_', (layout.TEST,)),
+    'examples': ('.bas', 'EXAMPLE_', (layout.TEST,)),
 }
 UNSUPPORTED = {'src/forms': 'UserForms need a reviewed .frx binary exception first'}
 GUIDES = {'README.md'}

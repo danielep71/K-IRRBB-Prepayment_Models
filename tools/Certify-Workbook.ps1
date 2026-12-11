@@ -18,7 +18,10 @@ host's own trust mechanism. For the clean checkout of the candidate, it:
 5. stages 3 and 4: reopens it afresh following the Trust Center macro setting
    (the operator clicks Enable Content if asked), reads the four Excel
    settings, runs TEST_Harness.TEST_Run, the injected run and a normal run
-   again, reading the Tests table after each, and the settings again;
+   again, reading the Tests table after each, and the settings again; then
+   runs the example EXAMPLE_Rates.EXAMPLE_Rates_Run (#44) and keeps its lines
+   for a section of its own, which is not a stage and does not change the
+   result;
 6. stage 5: closes the workbook without saving and checks that its SHA-256
    did not change;
 7. stage 6: exports it with tools\Export-Workbook.ps1 and compares it with
@@ -58,6 +61,8 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Utf8 = New-Object System.Text.UTF8Encoding $false
 $InjectedCase = 'RATE-CONV-02'
+$ExampleMacro = 'EXAMPLE_Rates.EXAMPLE_Rates_Run'
+$ExampleExpected = 'EXAMPLE_Rates_Run: 4 of 4 as expected'
 $CompileControlId = 578            # Debug > Compile VBAProject
 $ForceDisable = 3                  # msoAutomationSecurityForceDisable
 $ByUI = 2                          # msoAutomationSecurityByUI: the Trust Center decides
@@ -287,6 +292,15 @@ function Invoke-Harness([string]$Workbook) {
                        $Row.Count -eq 1 -and $Row[0].Outcome -eq 'FAIL' -and $Row[0].Message.StartsWith('INJECTED:') -and
                        $Others.Count -eq 0 -and $Again -eq "$Total of $Total PASS"
         Set-Stage '4 Failure path' $(if ($FailurePass) { 'PASS' } else { 'FAIL' }) $Failure
+
+        # The example of #44 (examples\README.md): its own section of the record, not a stage.
+        try {
+            $Example = [string](Invoke-Excel { $Excel.Run($Macro + $ExampleMacro) })
+            $Script:ExampleLines = @($Example -split "`n")
+        } catch {
+            $Script:ExampleLines = @("Stopped: $($_.Exception.Message)")
+        }
+        Write-Session "Example: $($Script:ExampleLines[-1])"
     } catch {
         foreach ($Key in '3 Smoke run', '4 Failure path') {
             if (-not $Stages.Contains($Key)) { Set-Stage $Key 'FAIL' @("Stopped: $($_.Exception.Message)") }
@@ -382,6 +396,7 @@ if ($SecurityStart.Vbom -ne 'On') {
 # Stages
 # ----------------------------------------------------------------------------
 $Script:CaseTable = @()
+$Script:ExampleLines = @()
 $TestBook = Join-Path $RecordDir 'prepay-test.xlsm'
 $ProductionBook = Join-Path $RecordDir 'prepay.xlsm'
 if (Invoke-Build 'Test' $TestBook) {
@@ -424,6 +439,18 @@ foreach ($Key in $Required) {
 }
 $Lines.Add('')
 $Lines.Add("Result: **$Result**")
+$ExampleOutcome = if ($Script:ExampleLines.Count -eq 0) { 'NOT_RUN: the test workbook did not reach it' }
+                  elseif ($Script:ExampleLines[-1] -eq $ExampleExpected) { 'PASS' } else { 'FAIL' }
+$Lines.Add('')
+$Lines.Add('## Example run (#44)')
+$Lines.Add('')
+$Lines.Add("$ExampleMacro in the test workbook, after stage 4; not a stage of this record and outside its result: **$ExampleOutcome**")
+if ($Script:ExampleLines.Count -gt 0) {
+    $Lines.Add('')
+    $Lines.Add('```text')
+    foreach ($Line in $Script:ExampleLines) { $Lines.Add($Line) }
+    $Lines.Add('```')
+}
 if ($Script:CaseTable.Count -gt 0) {
     $Lines.Add('')
     $Lines.Add('## Tests table after the smoke run')
