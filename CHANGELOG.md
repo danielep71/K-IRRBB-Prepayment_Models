@@ -7,6 +7,7 @@ All work is unreleased. Closing the setup milestone (v0.1.0 - Repo setup) on 202
 ### Branding correction
 
 - Align the README/social-preview SVG and PNG status with Specifications only after setup closeout (#63); refresh the reviewed PNG digest. Planned scope and unvalidated-output statements remain explicit.
+- After the first Excel evidence record (#42, 2026-12-11), the social-preview footer reads "Prototype VBA runs in Excel (64-bit); no validated model outputs." instead of "Prototype VBA not yet run in Excel; no validated outputs.", and the SVG description and `docs/assets/README.md` say the same. The PNG was re-rendered with CairoSVG 2.8.2, which reproduces the previous PNG byte for byte from the previous SVG, and its digest in `tools/check.py` updated. The status stays *Prototype development* and the three panels stay planned scope. The GitHub social preview must be uploaded again by hand.
 
 ### Added
 

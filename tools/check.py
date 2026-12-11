@@ -13,7 +13,7 @@ from check_source import inspect_source
 # Deliberate binary exception: reviewed branding export only (see docs/assets/README.md).
 APPROVED_IMAGES = {
     'docs/assets/prepayment-social-preview.png':
-        '5d14f51ee5167eb40d82e8eab23bff5bba46d442d53e9cfac172d5642aa4c5bc',
+        'a18c576dcbd2f67fab925ee7930ed4d5e3a657f07e2c8c3071ac79134048cfca',
 }
 
 ROOT = Path(__file__).resolve().parents[1]
