@@ -136,9 +136,12 @@ def case_errors(files: dict[str, str]) -> list[str]:
                 continue
             for word in code_words(line):
                 spellings.setdefault(word.casefold(), {}).setdefault(word, set()).add(PurePosixPath(path).stem)
-    return [f'name spelled {" and ".join(f"{word} ({", ".join(sorted(where))})" for word, where in sorted(found.items()))}: '
-            'the VBE keeps one casing per name, so use one spelling'
-            for _, found in sorted(spellings.items()) if len(found) > 1]
+    errors: list[str] = []
+    for _, found in sorted(spellings.items()):
+        if len(found) > 1:
+            listed = ' and '.join(f'{word} ({", ".join(sorted(where))})' for word, where in sorted(found.items()))
+            errors.append(f'name spelled {listed}: the VBE keeps one casing per name, so use one spelling')
+    return errors
 
 
 def collect(build: str, files: dict[str, str]) -> tuple[list[Component], list[str]]:
