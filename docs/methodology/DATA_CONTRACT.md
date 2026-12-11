@@ -267,7 +267,7 @@ The same files, settings and commit give the same dataset, findings in the same 
 
 ## Synthetic fixtures
 
-Hand-constructed synthetic inputs and independently derived expected files for all twelve `DATA-*` cases are committed under `tests/fixtures/` and `tests/expected/`. The independent reader in `tests/reference/` runs through `python tools/check.py` (#41). Eleven of those cases also have VBA harness tests, including the import-adapter rejection case; `DATA-PIT-02` remains Python-only. No case has run in Excel. The authoritative statuses and provenance requirements are in [TEST_CASES.md](TEST_CASES.md).
+Hand-constructed synthetic inputs and independently derived expected files for all twelve `DATA-*` cases are committed under `tests/fixtures/` and `tests/expected/`. The independent reader in `tests/reference/` runs through `python tools/check.py` (#41). Eleven of those cases also have VBA harness tests, including the import-adapter rejection case; `DATA-PIT-02` remains Python-only. Those eleven passed in the Excel evidence [record of `4024d25`](https://github.com/danielep71/K-IRRBB-Prepayment_Models/issues/42#excel-evidence--2026-12-11) on Windows Excel 64-bit (#42). The authoritative statuses and provenance requirements are in [TEST_CASES.md](TEST_CASES.md).
 
 ## Decisions
 
