@@ -106,7 +106,7 @@ Every case and check carries one status:
 | `Built (Python, VBA)` | Both of the above |
 | `Executed (Excel)` | Passed in an Excel evidence record for the candidate commit, linked |
 
-Today every case of the register is `Built (Python)` (#41); every `DATA-*` case except `DATA-PIT-02`, `RATE-CONV-01` and `RATE-CONV-02` are also `Built (Python, VBA)`. A status is raised only in the change that delivers it.
+Today every case of the register is `Built (Python)` (#41); every `DATA-*` case except `DATA-PIT-02`, `RATE-CONV-01` and `RATE-CONV-02` are also `Built (Python, VBA)`, and `Executed (Excel)` in the Excel evidence [record of `4024d25`](https://github.com/danielep71/K-IRRBB-Prepayment_Models/issues/42#excel-evidence--2026-12-11) (#42). A status is raised only in the change that delivers it.
 
 ## Future scope
 

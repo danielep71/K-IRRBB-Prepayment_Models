@@ -1,6 +1,6 @@
 # Security policy
 
-Main is pre-release: it holds setup documentation, accepted methodology specifications, automation, branding and the VBA modules described below, which have not been compiled or run in Excel. There is no model workbook and no release, and nothing carries production support. I handle reports against main and the active release branch on a best-effort basis.
+Main is pre-release: it holds setup documentation, accepted methodology specifications, automation, branding and the VBA modules described below, which have passed one Excel evidence run on Windows Excel 64-bit (#42). There is no model workbook and no release, and nothing carries production support. I handle reports against main and the active release branch on a best-effort basis.
 
 ## Reporting
 
