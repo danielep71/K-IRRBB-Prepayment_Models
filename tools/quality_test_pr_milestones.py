@@ -75,6 +75,14 @@ class PrMilestoneTests(unittest.TestCase):
         actions = [str(step.get('uses', '')).split('@')[0] for step in workflow()['jobs']['reconcile']['steps']]
         self.assertEqual(actions, ['actions/setup-python', ''])
 
+    def test_pull_requests_trigger_pull_request_not_pull_request_target(self) -> None:
+        # GitHub blocks pull_request_target on public repositories by default (#261).
+        document: dict[Any, Any] = workflow()
+        triggers: dict[str, Any] = document[True]  # PyYAML reads the key 'on' as True
+        self.assertNotIn('pull_request_target', triggers)
+        self.assertEqual(triggers['pull_request']['types'], ['opened', 'reopened', 'edited', 'milestoned'])
+        self.assertIn("github.event_name == 'pull_request'", document['jobs']['reconcile']['if'])
+
     def test_event_clears_only_that_pull_request(self) -> None:
         api = FakeApi([{'number': 1, 'milestone': {'title': 'v1'}}, {'number': 2, 'milestone': {'title': 'v1'}}])
         self.reconcile(api, {'number': 1, 'pull_request': {}})
