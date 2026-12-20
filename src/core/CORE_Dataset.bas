@@ -124,10 +124,10 @@ Public Sub CORE_DatasetStage(ByVal Sizes As Variant, ByVal Hashes As Variant)
 '   CORE_ImportResult, Counts, Summary, CORE_DatasetDiscard
 '
 ' NOTES
-'   None
+'   The loan outcomes are built once and summarized from that copy
 '
 ' UPDATED
-'   2026-12-05
+'   2026-12-20
 '------------------------------------------------------------------------------
 
 '------------------------------------------------------------------------------
@@ -154,8 +154,8 @@ Public Sub CORE_DatasetStage(ByVal Sizes As Variant, ByVal Hashes As Variant)
 '------------------------------------------------------------------------------
     'Build every result before keeping any
         Results(1) = Counts(Sizes, Hashes)
-        Results(2) = Summary(CORE_ImportResult("outcomes"))
         Results(3) = CORE_ImportResult("outcomes")
+        Results(2) = Summary(Results(3))
         Results(4) = CORE_ImportResult("totals")
         Results(5) = CORE_ImportResult("comparisons")
         Results(6) = CORE_ImportResult("warnings")
@@ -663,22 +663,28 @@ Private Function HexKey(ByVal Text As String) As String
 '   Returns a Collection key for case-sensitive text, since Collection keys
 '   ignore case
 '
+' NOTES
+'   The key is written into a buffer of its final length, without
+'   concatenation
+'
 ' UPDATED
-'   2026-10-28
+'   2026-12-20
 '------------------------------------------------------------------------------
 
 '------------------------------------------------------------------------------
 ' DECLARE
 '------------------------------------------------------------------------------
     Dim CharIndex           As Long         'Position of a character
+    Dim Buffer              As String       'Key being written
 
 '------------------------------------------------------------------------------
 ' BUILD
 '------------------------------------------------------------------------------
     'Write each character as four hex digits after a letter
-        HexKey = "k"
+        Buffer = "k" & String$(4 * Len(Text), "0")
         For CharIndex = 1 To Len(Text)
-            HexKey = HexKey & Right$("000" & Hex$(AscW(Mid$(Text, CharIndex, 1))), 4)
+            Mid$(Buffer, 4 * CharIndex - 2, 4) = Right$("000" & Hex$(AscW(Mid$(Text, CharIndex, 1))), 4)
         Next CharIndex
+        HexKey = Buffer
 
 End Function

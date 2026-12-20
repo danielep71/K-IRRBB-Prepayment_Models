@@ -175,6 +175,7 @@ Option Private Module
     'index into mTotal*
     Private mTotalIndex             As Collection                       'Index of each key
     Private mTotalN                 As Long                             'Number of keys
+    Private mTotalCap               As Long                             'Allocated size of mTotal*
     Private mTotalKey()             As String                           'Key by index
     Private mTotalValue()           As Variant                          'The 16 measures by index
 
@@ -288,6 +289,7 @@ Public Function CORE_ReadImport( _
         Set mComparisons = New Collection
         Set mTotalIndex = New Collection
         mTotalN = 0
+        mTotalCap = 0
         mOutside(2) = 0
         mOutside(3) = 0
     'Set the comparison tolerance
@@ -2142,10 +2144,11 @@ Private Sub ComputeTotals(ByVal Register As Collection)
 '
 ' NOTES
 '   Runs only when the three files have no error, so every panel row has a
-'   register row
+'   register row. The key arrays grow by doubling; only the first mTotalN
+'   entries are used
 '
 ' UPDATED
-'   2026-10-28
+'   2026-12-20
 '------------------------------------------------------------------------------
 
 '------------------------------------------------------------------------------
@@ -2172,8 +2175,12 @@ Private Sub ComputeTotals(ByVal Register As Collection)
                 T = Lookup(mTotalIndex, KeyOf(K), True)
                 If T = 0 Then
                     mTotalN = mTotalN + 1
-                    ReDim Preserve mTotalKey(1 To mTotalN)
-                    ReDim Preserve mTotalValue(1 To mTotalN)
+                    If mTotalN > mTotalCap Then
+                        mTotalCap = mTotalCap * 2
+                        If mTotalCap < 64 Then mTotalCap = 64
+                        ReDim Preserve mTotalKey(1 To mTotalCap)
+                        ReDim Preserve mTotalValue(1 To mTotalCap)
+                    End If
                     mTotalKey(mTotalN) = K
                     mTotalValue(mTotalN) = ZeroMeasures()
                     mTotalIndex.Add mTotalN, KeyOf(K)
@@ -2890,10 +2897,11 @@ Private Function Sorted(ByVal Items As Collection, ByVal FileAndLineOnly As Bool
 '
 ' NOTES
 '   The kind of list is recognized by identity with mErrors, mWarnings and
-'   mDifferences
+'   mDifferences. The records are copied once into an array: reading a
+'   Collection by index walks it from its head
 '
 ' UPDATED
-'   2026-10-28
+'   2026-12-20
 '------------------------------------------------------------------------------
 
 '------------------------------------------------------------------------------
@@ -2901,6 +2909,8 @@ Private Function Sorted(ByVal Items As Collection, ByVal FileAndLineOnly As Bool
 '------------------------------------------------------------------------------
     Const PROC_NAME         As String = "CORE_Import.Sorted"
 
+    Dim Records()           As Variant      'Records in list order
+    Dim Record              As Variant      'One record of the list
     Dim Keys()              As String       'Sort key of each record
     Dim Order               As Variant      'Record positions in key order
     Dim I                   As Long         'Record index
@@ -2916,19 +2926,30 @@ Private Function Sorted(ByVal Items As Collection, ByVal FileAndLineOnly As Bool
         If Items.Count = 0 Then Exit Function
 
 '------------------------------------------------------------------------------
+' COPY RECORDS
+'------------------------------------------------------------------------------
+    'Copy the records into an array in one pass
+        ReDim Records(1 To Items.Count)
+        I = 0
+        For Each Record In Items
+            I = I + 1
+            Records(I) = Record
+        Next Record
+
+'------------------------------------------------------------------------------
 ' BUILD KEYS
 '------------------------------------------------------------------------------
     'Build the sort key of each record
         ReDim Keys(1 To Items.Count)
         For I = 1 To Items.Count
-            Parts = Split(Items.Item(I), SEP)
+            Parts = Split(Records(I), SEP)
             If Items Is mErrors Or Items Is mWarnings Then
                 Keys(I) = CStr(FileRank(CStr(Parts(0)))) & Format$(CLng(Parts(1)), "0000000000")
                 If Not FileAndLineOnly Then Keys(I) = Keys(I) & Parts(2)
             ElseIf Items Is mDifferences Then
                 Keys(I) = Format$(CLng(Parts(0)), "0000000000")
             Else
-                Keys(I) = Items.Item(I)
+                Keys(I) = Records(I)
             End If
         Next I
 
@@ -2938,7 +2959,7 @@ Private Function Sorted(ByVal Items As Collection, ByVal FileAndLineOnly As Bool
     'Copy the records in key order
         Order = CORE_SortedOrder(Keys, Items.Count)
         For I = 1 To Items.Count
-            Result.Add Items.Item(Order(I))
+            Result.Add Records(Order(I))
         Next I
 
 End Function
@@ -2986,16 +3007,18 @@ Private Function Table(ByVal Items As Collection, ByVal Width As Long) As Varian
 '
 ' NOTES
 '   Empty is set explicitly: LibreOffice Basic, used for smoke runs, may
-'   otherwise return Nothing
+'   otherwise return Nothing. The records are read with For Each: reading
+'   a Collection by index walks it from its head
 '
 ' UPDATED
-'   2026-10-28
+'   2026-12-20
 '------------------------------------------------------------------------------
 
 '------------------------------------------------------------------------------
 ' DECLARE
 '------------------------------------------------------------------------------
     Dim Out()               As Variant      'Table
+    Dim Record              As Variant      'One record of the list
     Dim I                   As Long         'Record index
     Dim J                   As Long         'Column index
     Dim Parts               As Variant      'Fields of a record
@@ -3008,12 +3031,14 @@ Private Function Table(ByVal Items As Collection, ByVal Width As Long) As Varian
         If Items.Count = 0 Then Exit Function
     'Split each record into its row
         ReDim Out(1 To Items.Count, 1 To Width)
-        For I = 1 To Items.Count
-            Parts = Split(Items.Item(I), SEP)
+        I = 0
+        For Each Record In Items
+            I = I + 1
+            Parts = Split(Record, SEP)
             For J = 1 To Width
                 Out(I, J) = Parts(J - 1)
             Next J
-        Next I
+        Next Record
         Table = Out
 
 End Function
@@ -3229,23 +3254,29 @@ Private Function KeyOf(ByVal Text As String) As String
 '   Returns a Collection key for case-sensitive text: "k" and four hex
 '   digits per character, since Collection keys ignore case
 '
+' NOTES
+'   The key is written into a buffer of its final length, without
+'   concatenation
+'
 ' UPDATED
-'   2026-10-28
+'   2026-12-20
 '------------------------------------------------------------------------------
 
 '------------------------------------------------------------------------------
 ' DECLARE
 '------------------------------------------------------------------------------
     Dim I                   As Long         'Character position
+    Dim Buffer              As String       'Key being written
 
 '------------------------------------------------------------------------------
 ' BUILD
 '------------------------------------------------------------------------------
     'Write each character as four hex digits after a letter
-        KeyOf = "k"
+        Buffer = "k" & String$(4 * Len(Text), "0")
         For I = 1 To Len(Text)
-            KeyOf = KeyOf & Right$("000" & Hex$(AscW(Mid$(Text, I, 1))), 4)
+            Mid$(Buffer, 4 * I - 2, 4) = Right$("000" & Hex$(AscW(Mid$(Text, I, 1))), 4)
         Next I
+        KeyOf = Buffer
 
 End Function
 
