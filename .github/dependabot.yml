@@ -11,6 +11,12 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: deps(actions)
+    # CodeQL fails when its init and analyze steps run different versions,
+    # so every github/codeql-action step moves in one pull request (#279).
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
     labels:
       - ci
       - P3
