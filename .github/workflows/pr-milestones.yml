@@ -4,13 +4,20 @@ name: Keep milestones issue-only
 # Removes any milestone set on a pull request: on each pull-request event, and
 # for every pull request on a daily scan, a manual run, or a change to this
 # file on the default branch. Each removal is read back, and the job summary
-# lists it. pull_request_target runs this file from the base branch; the job
-# never checks out or runs pull-request code.
+# lists it. The job never checks out or runs pull-request code.
+#
+# Pull requests trigger pull_request, not pull_request_target: GitHub blocks
+# pull_request_target on public repositories by default, and every such run
+# here ended in startup_failure from 2026-12-05 (#261). On a branch of
+# this repository the token can write to pull requests. On a fork or a
+# Dependabot pull request it is read-only: the run warns, and the daily scan
+# removes the milestone. A pull request with a merge conflict gets no
+# pull_request run; the scan covers it too.
 
 on:
   push:
     paths: [.github/workflows/pr-milestones.yml]
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, edited, milestoned]
   schedule:
     - cron: "17 3 * * *"
@@ -29,7 +36,7 @@ jobs:
     name: Remove PR milestone assignments
     # Pushes and manual runs use only the default branch's reviewed copy.
     if: >-
-      github.event_name == 'pull_request_target' ||
+      github.event_name == 'pull_request' ||
       github.event_name == 'schedule' ||
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
@@ -118,10 +125,10 @@ jobs:
               try:
                   removed = reconcile(request, repository, event)
               except HTTPError as error:
-                  # GitHub can give pull_request_target a read-only token, for
-                  # example on a Dependabot run whose base branch Dependabot
-                  # created. The scan runs with the default branch's token and
-                  # removes the milestone, so one pull request only warns.
+                  # A pull_request run from a fork or from Dependabot gets a
+                  # read-only token. The scan runs with the default branch's
+                  # token and removes the milestone, so one pull request only
+                  # warns.
                   if error.code != 403 or "pull_request" not in event:
                       raise
                   message = (f"The workflow token cannot change {scope} (HTTP 403, read-only token). "
