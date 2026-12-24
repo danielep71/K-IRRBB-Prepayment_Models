@@ -34,7 +34,7 @@ The workbook is generated, never committed ([workbook contract](../docs/WORKBOOK
 | Tool | Runs on | Does |
 | --- | --- | --- |
 | `workbook_layout.py` | Any | The sheets, CodeNames, tables, settings and defined names of the workbook contract, as data |
-| `build_template.py` | Any, with `requirements-build.txt` | Generates the macro-free `.xlsx` template of a `production` or `test` build; refuses outputs in the checkout outside `build/` and `out/` |
+| `build_template.py` | Any, with `requirements-build.txt` | Generates the macro-free `.xlsx` template of a `production` or `test` build, in the K-SACCR visual style (bands, fonts, a row 3 description, a linked navigation bar in column A, frozen panes; #281); refuses outputs in the checkout outside `build/` and `out/` |
 | `components.py stage` | Any, Git | Lists the components of a build from the commit object, checks prefixes, `VB_Name`, ASCII and name clashes, adds the generated fixture modules to a test build, and writes `manifest.json` with CRLF copies |
 | `vba_fixtures.py` | Any | Generates `TEST_Fixtures` (dispatch) and `TEST_FixtureData<n>` (hex data, about 48,000 characters each) from a commit's `tests/fixtures/` and `tests/expected/`; called by `components.py stage`, never committed |
 | `components.py compare` | Any | Compares an export with a manifest: missing, extra or changed components, a wrong VBA type (a sheet's module must be a document module), code in document modules and non-default references fail |
@@ -64,7 +64,7 @@ tools\Build-Workbook.cmd Production
 tools\Compare-Workbook.cmd build\prepay.xlsm
 ```
 
-Importing and exporting need *Trust access to the VBA project object model*. The scripts never change it or any macro setting; when access is refused they stop. Record in the [Excel evidence](../docs/EXCEL_EVIDENCE.md) whether it had to be enabled and that it was turned off afterwards. Offline tests cover the layout, staging and comparison logic and the generated template's sheets, CodeNames and names; the PowerShell scripts have no automated test and run only on a real Excel host. A tool `PASS` is not compile, run or numerical evidence.
+Importing and exporting need *Trust access to the VBA project object model*. The scripts never change it or any macro setting; when access is refused they stop. Record in the [Excel evidence](../docs/EXCEL_EVIDENCE.md) whether it had to be enabled and that it was turned off afterwards. Offline tests cover the layout, staging and comparison logic and the generated template's sheets, CodeNames, names, row 3 descriptions, navigation links and frozen panes; the PowerShell scripts have no automated test and run only on a real Excel host. A tool `PASS` is not compile, run or numerical evidence.
 
 Metadata tests mock GitHub; normal local checks do not write issues. The live metadata workflow uses GitHub's scoped token and chooses the open milestone with the earliest due date after today. `tools/check_issues.py` is the read-only triage check (`--check-config` checks the issue forms and label catalogue offline; `--repository` audits the live issues), unit-tested by `tools/test_check_issues.py`. See [governance](../docs/GOVERNANCE.md).
 

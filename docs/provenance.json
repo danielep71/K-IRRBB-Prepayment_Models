@@ -60,7 +60,7 @@
     {
       "repository": "https://github.com/danielep71/K-IRRBB-Prepayment_Models",
       "reference_revision": "3084e883bbd3f288b9c530e8783c79017b4c9cd6",
-      "treatment": "Workbook template generator and Excel build script adapted from the prototype branch (#19): visual identity (bands, palette, column C layout) and the Excel COM import approach. The prototype's visual identity used the K-SACCR template of https://github.com/danielep71/VBA-SACCR-Toolkit as a visual reference only; no SACCR code or template content was copied (owner clarification of 2026-10-20). Sheets, names, tables, build kinds and checks rewritten to the workbook contract (#38).",
+      "treatment": "Workbook template generator and Excel build script adapted from the prototype branch (#19): visual identity (bands, palette, column C layout) and the Excel COM import approach. The prototype's visual identity used the K-SACCR template of https://github.com/danielep71/VBA-SACCR-Toolkit as a visual reference only; no SACCR code or template content was copied (owner clarification of 2026-10-20). Sheets, names, tables, build kinds and checks rewritten to the workbook contract (#38). On 2026-12-24 (#281) the template's colours, fonts, row heights, column widths, navigation bar and README layout were aligned with the owner's K-SACCR template of 2026-12-16 by reading its formats; again no SACCR code, text or data was copied.",
       "files": [
         "tools/build_template.py",
         "tools/Build-Workbook.ps1"
