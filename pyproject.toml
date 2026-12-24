@@ -35,6 +35,7 @@ module = [
     "test_check_issues",
     "test_check_links",
     "test_issue_metadata",
+    "test_make_perf_import",
     "test_reference_cases",
     "test_repository_checks",
     "test_setup_repository",
