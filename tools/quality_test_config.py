@@ -195,6 +195,21 @@ class ConfigTests(unittest.TestCase):
             (root / '.github/dependabot.yml').write_text(json.dumps({'version': 2, 'updates': updates}))
             self.assertTrue(any('same active release branch' in e for e in inspect_config(root)))
 
+    def test_dependabot_must_group_codeql_action(self):
+        pip = {'package-ecosystem': 'pip', 'directory': '/tools', 'target-branch': 'release/0.3.0'}
+        actions = {'package-ecosystem': 'github-actions', 'directory': '/', 'target-branch': 'release/0.3.0'}
+        grouped = dict(actions, groups={'codeql-action': {'patterns': ['github/codeql-action*']}})
+        cases = [(actions, True), (dict(actions, groups={'other': {'patterns': ['actions/*']}}), True),
+                 (grouped, False)]
+        for update, rejected in cases:
+            with self.subTest(update=update), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / '.github').mkdir()
+                (root / '.github/labels.json').write_text('{"core": []}')
+                (root / '.github/dependabot.yml').write_text(json.dumps({'version': 2, 'updates': [update, pip]}))
+                errors = inspect_config(root)
+                self.assertEqual(any('github/codeql-action*' in e for e in errors), rejected, errors)
+
     def test_dependabot_targets_are_parsed_as_yaml(self):
         # Quoting and trailing comments are YAML, not part of the branch name (review of #127).
         with tempfile.TemporaryDirectory() as tmp:

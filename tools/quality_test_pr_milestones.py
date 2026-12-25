@@ -31,7 +31,8 @@ def script() -> dict[str, Any]:
 class FakeApi:
     def __init__(self, pulls: list[dict[str, Any]], issues: tuple[dict[str, Any], ...] = (), *,
                  read_only: bool = False, sticky: bool = False, unpersisted: bool = False) -> None:
-        self.items = {pull['number']: dict(pull, pull_request={}) for pull in pulls}
+        self.items: dict[int, dict[str, Any]] = {
+            pull['number']: dict(pull, pull_request={}) for pull in pulls}
         self.items.update({issue['number']: dict(issue) for issue in issues})
         self.patches: list[int] = []
         self.requests: list[tuple[str, str]] = []

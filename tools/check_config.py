@@ -12,6 +12,8 @@ import yaml
 RELEASE_BRANCH = re.compile(r'release/\d+\.\d+\.\d+')
 # Every pip install of the hash-locked tools must verify hashes and refuse source builds.
 PIP_FLAGS = ('--require-hashes', '--only-binary=:all:')
+# codeql-action's init and analyze steps must share a version, so Dependabot moves them in one group (#279).
+CODEQL_GROUP_PATTERN = 'github/codeql-action*'
 # A run step that starts Python or Node.js needs the interpreter installed by an earlier
 # setup step of the same job, at an exact X.Y.Z version, not the runner image's copy.
 RUNTIMES = {'python': ('actions/setup-python@', 'python-version'),
@@ -193,7 +195,7 @@ def check_issue_form(name: str, data: dict[Any, Any], labels: set[str]) -> None:
 
 
 def check_dependabot(data: dict[Any, Any], labels: set[str]) -> None:
-    """Version 2, catalogue labels, one release/X.Y.Z target for every entry, and the pip entry."""
+    """Version 2, catalogue labels, one release/X.Y.Z target, the pip entry and the codeql-action group."""
     if data.get('version') != 2:
         raise ValueError('Dependabot version 2 required')
     for update in data['updates']:
@@ -206,6 +208,13 @@ def check_dependabot(data: dict[Any, Any], labels: set[str]) -> None:
     if not any(update.get('package-ecosystem') == 'pip' and update.get('directory') == '/tools'
                for update in data['updates']):
         raise ValueError('Dependabot must update the pip requirements in /tools')
+    for update in data['updates']:
+        if update.get('package-ecosystem') != 'github-actions':
+            continue
+        patterns = [pattern for group in (update.get('groups') or {}).values()
+                    for pattern in group.get('patterns', [])]
+        if CODEQL_GROUP_PATTERN not in patterns:
+            raise ValueError(f'Dependabot must group {CODEQL_GROUP_PATTERN}: init and analyze must share a version')
 
 
 def logical_lines(text: str) -> list[str]:

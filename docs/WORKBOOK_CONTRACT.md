@@ -40,9 +40,10 @@ The toolkit never writes an input sheet or `README`. Users never edit an output,
 
 ## Layout
 
-All sheets share one layout, following the prototype template of #19, whose visual identity uses K-SACCR as a visual reference only; #43 records that reference in `docs/provenance.json`.
+All sheets share one layout, following the prototype template of #19; since #281 its colours, fonts and sheet structure follow the K-SACCR template, used as a visual reference only; `docs/provenance.json` records that reference.
 
-- Row 1 carries the product band and row 2 the sheet title. Row 4 of every output, parameter and diagnostics sheet is the status line, named `<Sheet>_Status` ([Status and staleness](#status-and-staleness)).
+- Row 1 carries the product band, row 2 the sheet title and row 3 a one-line description of the sheet. Row 4 of every output, parameter and diagnostics sheet is the status line, named `<Sheet>_Status` ([Status and staleness](#status-and-staleness)).
+- Column A holds a navigation bar of text boxes, one per sheet of the build under its section, each linked to its sheet; it uses hyperlinks only, no macro. Column B is a spacer. Columns A and B and the rows down to the table headers are frozen. `README` lists the sheets of the build with links.
 - The tables of a sheet share one top row and sit side by side: the first starts in column C and each next one after one empty column, so every table can grow downward without overwriting another. Its first header cell carries a workbook-scoped name `<Sheet>_<Table>`; data rows start on the row below and run to the last used row. On `Log`, the `Run_*` cells sit above `Log_Runs`.
 - Input cells are visually distinct from output cells. Gridlines are off and print areas are set by the builder.
 - A table that would exceed 1,048,576 rows fails the operation before anything is written; it is never truncated.
