@@ -33,13 +33,23 @@ Option Private Module
 '       SMM 0.020202020202020204, CPR 0.21722224381820712
 '     - UNIT-RATE-BOUNDS-01  The facade rejects rates outside [0, 1] with
 '       vbObjectError + 1001; not a register case
+'     - RATE-POOL-01, RATE-POOL-02  Pool SMM = sum P / sum A with its
+'       PARTIAL, FULL and RENEG parts, the exclusions of D4 and D5 and of
+'       A <= 0, against tests/expected and tests/fixtures; sums exact, SMMs
+'       abs 1e-12
+'     - RATE-PERIOD-01  Realised CPR over 3 and 12 months compounds the
+'       monthly SMMs, never the average of monthly CPRs; abs 1e-12
+'     - UNIT-POOL-ARGS-01  The pool and period facades reject arguments of
+'       the wrong form with vbObjectError + 1004 and rates outside [0, 1]
+'       with vbObjectError + 1001; not a register case
 '
 ' ERROR POLICY
 '   Checks report through TEST_Harness; an unexpected error propagates to
 '   the harness, which records the case as ERROR
 '
 ' DEPENDENCIES
-'   PREPAY_Rates (PREPAY_CprFromSmm, PREPAY_SmmFromCpr), TEST_Harness
+'   PREPAY_Rates, CORE_Csv, CORE_Parse, TEST_Expected, TEST_Fixtures
+'   (generated), TEST_Harness
 '
 ' NOTES
 '   Long and very small literals are written as Val strings: the VBE
@@ -47,7 +57,7 @@ Option Private Module
 '   may round them
 '
 ' UPDATED
-'   2026-10-26
+'   2026-12-25
 '==============================================================================
 
 
@@ -236,6 +246,312 @@ Public Sub TEST_RateBounds01()
 
 End Sub
 
+Public Sub TEST_RatePool(ByVal CaseId As String)
+
+'
+'------------------------------------------------------------------------------
+'                       RUN RATE-POOL-01 OR RATE-POOL-02
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Checks the pool sums and SMMs of a pool case against its expected file
+'
+' WHY THIS EXISTS
+'   The harness entry of RATE-POOL-01 and RATE-POOL-02 (TEST_Harness
+'   registry)
+'
+' INPUTS
+'   CaseId
+'     RATE-POOL-01 or RATE-POOL-02
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   For each variant of the expected file, pools the loan-months of the
+'   case fixture with the variant's RENEG setting, then checks the number
+'   of pools and, for each expected pool, its sums and loan-month count
+'   exactly, its SMMs to abs 1e-12, SMM = SMM_partial + SMM_full +
+'   SMM_reneg, and that the SMM is not the mean of the loan SMMs
+'
+' ERROR POLICY
+'   Checks report through TEST_Harness; an error propagates
+'
+' DEPENDENCIES
+'   PREPAY_PoolRates, TEST_Expected, TEST_Harness, LoanMonthsOf, PoolRow,
+'   Exact, Fraction, Tol
+'
+' NOTES
+'   The sums are compared as Decimals; the SMMs as Doubles, the expected
+'   fractions divided in Double
+'
+' UPDATED
+'   2026-12-25
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME     As String = "TEST_Rates.TEST_RatePool"
+
+    Dim Months          As Variant      'Loan-months of the fixture
+    Dim Pools           As Variant      'Result of the facade
+    Dim Spec            As String       'Path of a variant
+    Dim Pool            As String       'Path of a pool
+    Dim Key             As String       'Key of a pool
+    Dim Label           As String       'Prefix of the check labels
+    Dim Row             As Long         'Row of the pool in the result
+    Dim Count           As Long         'Pools of the result
+    Dim V               As Long         'Variant position
+    Dim I               As Long         'Pool position
+    Dim C               As Long         'Column checked
+    Dim Names           As Variant      'Expected names of columns 4 to 13
+
+'------------------------------------------------------------------------------
+' CHECK VARIANTS
+'------------------------------------------------------------------------------
+    'Read the fixture once, and name the columns of the result
+        Months = LoanMonthsOf(CaseId & "/loan_months.csv")
+        Names = Array("available", "prepaid", "partial", "full", "reneg", "loan_months", _
+            "smm", "smm_partial", "smm_full", "smm_reneg")
+    'Pool the loan-months of each variant and compare every pool
+        For V = 0 To TEST_Expected.TEST_Count(CaseId, "/variants") - 1
+            Spec = "/variants/" & TEST_Expected.TEST_Key(CaseId, "/variants", V)
+            Label = TEST_Expected.TEST_Key(CaseId, "/variants", V) & ": "
+            Pools = PREPAY_PoolRates(Months, TEST_Expected.TEST_Value(CaseId, Spec & "/include_reneg") = "1")
+            Count = 0
+            If Not IsEmpty(Pools) Then Count = UBound(Pools, 1)
+            TEST_Harness.TEST_CheckEqual Label & "number of pools", CStr(Count), _
+                CStr(TEST_Expected.TEST_Count(CaseId, Spec & "/pools"))
+            For I = 0 To TEST_Expected.TEST_Count(CaseId, Spec & "/pools") - 1
+                Key = TEST_Expected.TEST_Key(CaseId, Spec & "/pools", I)
+                Pool = Spec & "/pools/" & Key
+                Row = PoolRow(Pools, Key)
+                TEST_Harness.TEST_CheckTrue Label & "pool " & Key & " present", Row > 0
+                If Row > 0 Then
+                    For C = 4 To 13
+                        If Len(TEST_Expected.TEST_Kind(CaseId, Pool & "/" & Names(C - 4))) > 0 Then
+                            If C <= 8 Then
+                                TEST_Harness.TEST_CheckTrue Label & Key & " " & Names(C - 4), _
+                                    Pools(Row, C) = Exact(TEST_Expected.TEST_Value(CaseId, Pool & "/" & Names(C - 4)))
+                            ElseIf C = 9 Then
+                                TEST_Harness.TEST_CheckEqual Label & Key & " loan_months", CStr(Pools(Row, C)), _
+                                    TEST_Expected.TEST_Value(CaseId, Pool & "/loan_months")
+                            Else
+                                TEST_Harness.TEST_CheckNear Label & Key & " " & Names(C - 4), Pools(Row, C), _
+                                    Fraction(TEST_Expected.TEST_Value(CaseId, Pool & "/" & Names(C - 4))), Tol()
+                            End If
+                        End If
+                    Next C
+                    TEST_Harness.TEST_CheckNear Label & Key & " SMM equals the sum of its parts", Pools(Row, 10), _
+                        Pools(Row, 11) + Pools(Row, 12) + Pools(Row, 13), Tol()
+                    If Len(TEST_Expected.TEST_Kind(CaseId, Pool & "/mean_of_loan_smms")) > 0 Then
+                        TEST_Harness.TEST_CheckTrue Label & Key & " SMM is not the mean of loan SMMs", _
+                            Abs(Pools(Row, 10) - Fraction(TEST_Expected.TEST_Value(CaseId, Pool & "/mean_of_loan_smms"))) _
+                            > Val("1E-6")
+                    End If
+                End If
+            Next I
+        Next V
+
+End Sub
+
+Public Sub TEST_RatePeriod01()
+
+'
+'------------------------------------------------------------------------------
+'                              RUN RATE-PERIOD-01
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Checks the realised CPR over 3 and 12 months against the expected file
+'
+' WHY THIS EXISTS
+'   The harness entry of RATE-PERIOD-01 (TEST_Harness registry)
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   Reads the monthly SMMs of the fixture; for each window of the expected
+'   file compounds its first n months with the facade, abs 1e-12, checks
+'   that the average of the n monthly CPRs is the figure the case rules out
+'   and that the realised CPR differs from it
+'
+' ERROR POLICY
+'   Checks report through TEST_Harness; an error propagates
+'
+' DEPENDENCIES
+'   PREPAY_RealisedCpr, PREPAY_CprFromSmm, TEST_Expected, TEST_Harness,
+'   FixtureLines, Exact, Tol
+'
+' NOTES
+'   The expected values have 40 significant digits; Val rounds them to
+'   Double without the host locale
+'
+' UPDATED
+'   2026-12-25
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME     As String = "TEST_Rates.TEST_RatePeriod01"
+    Const PERIOD        As String = "RATE-PERIOD-01"
+
+    Dim Lines()         As String       'Lines of the fixture, header first
+    Dim Smms()          As Double       'Monthly SMMs of the fixture
+    Dim Window()        As Double       'First n SMMs
+    Dim Fields          As Variant      'Fields of a line
+    Dim Path            As String       'Path of a window
+    Dim Realised        As Double       'Realised CPR of the facade
+    Dim Average         As Double       'Average of the monthly CPRs
+    Dim N               As Long         'Months of a window
+    Dim Count           As Long         'Months of the fixture
+    Dim W               As Long         'Window position
+    Dim I               As Long         'Month
+
+'------------------------------------------------------------------------------
+' READ FIXTURE
+'------------------------------------------------------------------------------
+    'Read the SMM of every month after the header
+        Count = FixtureLines(PERIOD & "/monthly_smm.csv", Lines) - 1
+        ReDim Smms(1 To Count)
+        For I = 1 To Count
+            Fields = CORE_SplitFields(Lines(I + 1))
+            Smms(I) = CDbl(Exact(CStr(Fields(1))))
+        Next I
+
+'------------------------------------------------------------------------------
+' CHECK WINDOWS
+'------------------------------------------------------------------------------
+    'Compound the first n months of each window and compare
+        For W = 0 To TEST_Expected.TEST_Count(PERIOD, "/windows") - 1
+            Path = "/windows/" & TEST_Expected.TEST_Key(PERIOD, "/windows", W)
+            N = CLng(TEST_Expected.TEST_Value(PERIOD, Path & "/months"))
+            ReDim Window(1 To N)
+            Average = 0#
+            For I = 1 To N
+                Window(I) = Smms(I)
+                Average = Average + PREPAY_CprFromSmm(Smms(I)) / N
+            Next I
+            Realised = PREPAY_RealisedCpr(Window)
+            TEST_Harness.TEST_CheckNear "realised CPR over " & N & " months", Realised, _
+                Val(TEST_Expected.TEST_Value(PERIOD, Path & "/realised_cpr")), Tol()
+            TEST_Harness.TEST_CheckNear "average of " & N & " monthly CPRs", Average, _
+                Val(TEST_Expected.TEST_Value(PERIOD, Path & "/average_of_monthly_cprs")), Tol()
+            TEST_Harness.TEST_CheckTrue "realised CPR over " & N & " months is not the average", _
+                Abs(Realised - Average) > Val("1E-6")
+        Next W
+
+End Sub
+
+Public Sub TEST_PoolArgs01()
+
+'
+'------------------------------------------------------------------------------
+'                            RUN UNIT-POOL-ARGS-01
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Checks that the pool and period facades reject arguments of the wrong
+'   form and rates out of bounds, and handle the edge cases
+'
+' WHY THIS EXISTS
+'   The harness entry of UNIT-POOL-ARGS-01 (TEST_Harness registry); not a
+'   register case
+'
+' INPUTS
+'   None
+'
+' RETURNS
+'   Nothing
+'
+' BEHAVIOR
+'   PREPAY_PoolRates: vbObjectError + 1004 for a scalar, a 1-D array, 7
+'   columns, an amount as text, an empty segment, a date that is not a
+'   month end and an unknown event; Empty when only exits remain; a Date
+'   month end and a 0-based array accepted.
+'   PREPAY_RealisedCpr: vbObjectError + 1004 for a scalar, an empty array
+'   and a rate as text, vbObjectError + 1001 for -0.01 and 1.01; one month
+'   equal to its CPR; 1 when a month has SMM 1
+'
+' ERROR POLICY
+'   Checks report through TEST_Harness; an error propagates
+'
+' DEPENDENCIES
+'   PREPAY_PoolRates, PREPAY_RealisedCpr, PREPAY_CprFromSmm, TEST_Harness,
+'   PoolError, CprError, OneMonth, Tol
+'
+' NOTES
+'   None
+'
+' UPDATED
+'   2026-12-25
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME     As String = "TEST_Rates.TEST_PoolArgs01"
+
+    Dim Months          As Variant      'Loan-months under test
+    Dim Pools           As Variant      'Result of the facade
+    Dim Seven()         As Variant      'Table with one column short
+    Dim Shifted()       As Variant      'Valid 0-based table
+    Dim Col             As Long         'Column copied
+
+'------------------------------------------------------------------------------
+' CHECK POOL ARGUMENTS
+'------------------------------------------------------------------------------
+    'Reject a scalar, a 1-D array and a table with 7 columns
+        ReDim Seven(1 To 1, 1 To 7)
+        TEST_Harness.TEST_CheckTrue "pool: scalar rejected", PoolError(1#) = vbObjectError + 1004
+        TEST_Harness.TEST_CheckTrue "pool: 1-D array rejected", PoolError(Array(1#, 2#)) = vbObjectError + 1004
+        TEST_Harness.TEST_CheckTrue "pool: 7 columns rejected", PoolError(Seven) = vbObjectError + 1004
+    'Reject an amount as text, an empty segment, a day that is not a month end
+    'and an unknown event
+        Months = OneMonth("PARTIAL")
+        Months(1, 7) = "200"
+        TEST_Harness.TEST_CheckTrue "pool: amount as text rejected", PoolError(Months) = vbObjectError + 1004
+        Months = OneMonth("PARTIAL")
+        Months(1, 1) = vbNullString
+        TEST_Harness.TEST_CheckTrue "pool: empty segment rejected", PoolError(Months) = vbObjectError + 1004
+        Months = OneMonth("PARTIAL")
+        Months(1, 3) = "2024-02-28"
+        TEST_Harness.TEST_CheckTrue "pool: day not a month end rejected", PoolError(Months) = vbObjectError + 1004
+        TEST_Harness.TEST_CheckTrue "pool: unknown event rejected", PoolError(OneMonth("PREPAID")) = vbObjectError + 1004
+    'Return Empty when only competing exits remain
+        TEST_Harness.TEST_CheckTrue "pool: Empty without a loan-month in the sums", _
+            IsEmpty(PREPAY_PoolRates(OneMonth("DEFAULT"), True))
+    'Accept a Date month end in a 0-based table
+        Months = OneMonth("PARTIAL")
+        ReDim Shifted(0 To 0, 0 To 7)
+        For Col = 0 To 7
+            Shifted(0, Col) = Months(1, Col + 1)
+        Next Col
+        Shifted(0, 2) = DateSerial(2024, 2, 29)
+        Pools = PREPAY_PoolRates(Shifted, False)
+        TEST_Harness.TEST_CheckEqual "pool: Date month end read", CStr(Pools(1, 3)), "2024-02-29"
+        TEST_Harness.TEST_CheckNear "pool: SMM of one loan-month", Pools(1, 10), 200# / 9900#, Tol()
+
+'------------------------------------------------------------------------------
+' CHECK PERIOD ARGUMENTS
+'------------------------------------------------------------------------------
+    'Reject a scalar, an empty array and a rate as text
+        TEST_Harness.TEST_CheckTrue "period: scalar rejected", CprError(0.01) = vbObjectError + 1004
+        TEST_Harness.TEST_CheckTrue "period: empty array rejected", CprError(Array()) = vbObjectError + 1004
+        TEST_Harness.TEST_CheckTrue "period: rate as text rejected", CprError(Array("0.01")) = vbObjectError + 1004
+    'Reject rates just outside the bounds
+        TEST_Harness.TEST_CheckTrue "period: SMM -0.01 rejected", CprError(Array(0.01, -0.01)) = vbObjectError + 1001
+        TEST_Harness.TEST_CheckTrue "period: SMM 1.01 rejected", CprError(Array(1.01)) = vbObjectError + 1001
+    'Match the CPR of one month, and return 1 when a month prepays in full
+        TEST_Harness.TEST_CheckNear "period: one month is its CPR", PREPAY_RealisedCpr(Array(0.02)), _
+            PREPAY_CprFromSmm(0.02), Tol()
+        TEST_Harness.TEST_CheckNear "period: SMM 1 gives CPR 1", PREPAY_RealisedCpr(Array(0.5, 1#)), 1#, 0#
+
+End Sub
+
 '
 '------------------------------------------------------------------------------
 '
@@ -265,6 +581,334 @@ Private Function Tol() As Double
 '------------------------------------------------------------------------------
     'Return 1e-12
         Tol = Val("1E-12")
+
+End Function
+
+Private Function LoanMonthsOf(ByVal Path As String) As Variant
+
+'
+'------------------------------------------------------------------------------
+'                      READ THE LOAN-MONTHS OF A FIXTURE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the loan-months of a loan_months.csv fixture in the form of
+'   PREPAY_PoolRates
+'
+' WHY THIS EXISTS
+'   The pool cases feed the facade the committed fixture, as the Python
+'   reference reads it
+'
+' INPUTS
+'   Path
+'     Fixture path under tests/fixtures
+'
+' RETURNS
+'   1-based (n x 8) array: segment, currency, as_of_date (text), the four
+'   amounts (Decimal) and event; loan_id is dropped
+'
+' BEHAVIOR
+'   Splits the fixture into lines and every line after the header into
+'   its nine fields
+'
+' ERROR POLICY
+'   Raises vbObjectError + 5 (Exact) for an amount that is not a decimal
+'
+' DEPENDENCIES
+'   FixtureLines, CORE_SplitFields, Exact
+'
+' NOTES
+'   The header is not checked; the Python reference checks it
+'
+' UPDATED
+'   2026-12-25
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME     As String = "TEST_Rates.LoanMonthsOf"
+
+    Dim Lines()         As String       'Lines of the fixture, header first
+    Dim Months()        As Variant      'Loan-months read
+    Dim Fields          As Variant      'Fields of a line
+    Dim N               As Long         'Loan-months of the fixture
+    Dim R               As Long         'Loan-month
+    Dim C               As Long         'Column
+
+'------------------------------------------------------------------------------
+' READ
+'------------------------------------------------------------------------------
+    'Read every line after the header, dropping loan_id
+        N = FixtureLines(Path, Lines) - 1
+        ReDim Months(1 To N, 1 To 8)
+        For R = 1 To N
+            Fields = CORE_SplitFields(Lines(R + 1))
+            Months(R, 1) = CStr(Fields(1))
+            Months(R, 2) = CStr(Fields(2))
+            Months(R, 3) = CStr(Fields(3))
+            For C = 4 To 7
+                Months(R, C) = Exact(CStr(Fields(C)))
+            Next C
+            Months(R, 8) = CStr(Fields(8))
+        Next R
+        LoanMonthsOf = Months
+
+End Function
+
+Private Function FixtureLines(ByVal Path As String, ByRef Lines() As String) As Long
+
+'
+'------------------------------------------------------------------------------
+'                         READ THE LINES OF A FIXTURE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Splits a fixture of the test build into lines; returns their number
+'
+' UPDATED
+'   2026-12-25
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Data()          As Byte         'Bytes of the fixture
+    Dim Ascii()         As Boolean      'True for each ASCII line
+    Dim Length          As Long         'Bytes of the fixture
+
+'------------------------------------------------------------------------------
+' READ
+'------------------------------------------------------------------------------
+    'Split the bytes of the fixture
+        Data = TEST_Fixtures.TEST_FixtureBytes(Path, Length)
+        FixtureLines = CORE_SplitLines(Data, Length, Lines, Ascii)
+
+End Function
+
+Private Function PoolRow(ByRef Pools As Variant, ByVal Key As String) As Long
+
+'
+'------------------------------------------------------------------------------
+'                            FIND THE ROW OF A POOL
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the row of the pool "segment|currency|month end" in a result
+'   of PREPAY_PoolRates; 0 when it is absent or the result is Empty
+'
+' UPDATED
+'   2026-12-25
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim R               As Long         'Row searched
+
+'------------------------------------------------------------------------------
+' SEARCH
+'------------------------------------------------------------------------------
+    'Compare the key of every row
+        If IsEmpty(Pools) Then Exit Function
+        For R = 1 To UBound(Pools, 1)
+            If Pools(R, 1) & "|" & Pools(R, 2) & "|" & Pools(R, 3) = Key Then PoolRow = R
+        Next R
+
+End Function
+
+Private Function Exact(ByVal Text As String) As Variant
+
+'
+'------------------------------------------------------------------------------
+'                            PARSE AN EXACT DECIMAL
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the Decimal value of a decimal text of up to 28 decimals
+'
+' ERROR POLICY
+'   Raises vbObjectError + 5 when Text is not a decimal
+'
+' UPDATED
+'   2026-12-25
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Const PROC_NAME     As String = "TEST_Rates.Exact"
+
+    Dim V               As Variant      'Parsed value
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Parse the text, rejecting one that is not a decimal
+        If Not CORE_ParseDecimal(Text, 28, V) Then
+            Err.Raise vbObjectError + 5, "TEST_Rates", "Not a decimal: " & Text
+        End If
+        Exact = V
+
+End Function
+
+Private Function Fraction(ByVal Text As String) As Double
+
+'
+'------------------------------------------------------------------------------
+'                             EVALUATE A FRACTION
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the Double value of "a/b" or of a plain decimal of an expected
+'   file
+'
+' ERROR POLICY
+'   Raises vbObjectError + 5 (Exact) for a part that is not a decimal
+'
+' UPDATED
+'   2026-12-25
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Slash           As Long         'Position of the "/", 0 when none
+
+'------------------------------------------------------------------------------
+' RETURN VALUE
+'------------------------------------------------------------------------------
+    'Divide numerator by denominator, or read the decimal
+        Slash = InStr(1, Text, "/", vbBinaryCompare)
+        If Slash = 0 Then
+            Fraction = CDbl(Exact(Text))
+        Else
+            Fraction = CDbl(Exact(Left$(Text, Slash - 1))) / CDbl(Exact(Mid$(Text, Slash + 1)))
+        End If
+
+End Function
+
+Private Function OneMonth(ByVal Ev As String) As Variant
+
+'
+'------------------------------------------------------------------------------
+'                       BUILD A ONE-ROW LOAN-MONTH TABLE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns one valid loan-month, A = 9,900 and prepaid 200, with event Ev
+'
+' UPDATED
+'   2026-12-25
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Months()        As Variant      'The loan-month
+
+'------------------------------------------------------------------------------
+' BUILD
+'------------------------------------------------------------------------------
+    'Fill the eight columns
+        ReDim Months(1 To 1, 1 To 8)
+        Months(1, 1) = "MTG_FIX"
+        Months(1, 2) = "EUR"
+        Months(1, 3) = "2024-02-29"
+        Months(1, 4) = CDec(10000)
+        Months(1, 5) = CDec(100)
+        Months(1, 6) = CDec(0)
+        Months(1, 7) = CDec(200)
+        Months(1, 8) = Ev
+        OneMonth = Months
+
+End Function
+
+Private Function PoolError(ByVal Value As Variant) As Long
+
+'
+'------------------------------------------------------------------------------
+'                      READ THE ERROR OF THE POOL FACADE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the error number PREPAY_PoolRates raises for Value; 0 when it
+'   returns
+'
+' UPDATED
+'   2026-12-25
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Result          As Variant      'Pool table, unused
+
+'------------------------------------------------------------------------------
+' INITIALIZE
+'------------------------------------------------------------------------------
+    'Catch the error of the facade
+        On Error GoTo Raised
+
+'------------------------------------------------------------------------------
+' CALL FACADE
+'------------------------------------------------------------------------------
+    'Pool Value, reporting no error when it returns
+        Result = PREPAY_PoolRates(Value, False)
+        PoolError = 0
+
+'------------------------------------------------------------------------------
+' EXIT PROCEDURE
+'------------------------------------------------------------------------------
+    'Exit before the error handler
+        Exit Function
+
+'------------------------------------------------------------------------------
+' ERROR HANDLER
+'------------------------------------------------------------------------------
+Raised:
+    'Report the error number
+        PoolError = Err.Number
+
+End Function
+
+Private Function CprError(ByVal Value As Variant) As Long
+
+'
+'------------------------------------------------------------------------------
+'                     READ THE ERROR OF THE PERIOD FACADE
+'------------------------------------------------------------------------------
+' PURPOSE
+'   Returns the error number PREPAY_RealisedCpr raises for Value; 0 when it
+'   returns
+'
+' UPDATED
+'   2026-12-25
+'------------------------------------------------------------------------------
+
+'------------------------------------------------------------------------------
+' DECLARE
+'------------------------------------------------------------------------------
+    Dim Result          As Double       'Realised CPR, unused
+
+'------------------------------------------------------------------------------
+' INITIALIZE
+'------------------------------------------------------------------------------
+    'Catch the error of the facade
+        On Error GoTo Raised
+
+'------------------------------------------------------------------------------
+' CALL FACADE
+'------------------------------------------------------------------------------
+    'Compound Value, reporting no error when it returns
+        Result = PREPAY_RealisedCpr(Value)
+        CprError = 0
+
+'------------------------------------------------------------------------------
+' EXIT PROCEDURE
+'------------------------------------------------------------------------------
+    'Exit before the error handler
+        Exit Function
+
+'------------------------------------------------------------------------------
+' ERROR HANDLER
+'------------------------------------------------------------------------------
+Raised:
+    'Report the error number
+        CprError = Err.Number
 
 End Function
 
