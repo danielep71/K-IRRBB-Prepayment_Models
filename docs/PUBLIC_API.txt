@@ -27,6 +27,40 @@ Function PREPAY_SmmFromCpr(ByVal Cpr As Double) As Double
     returns the monthly decimal rate in [0, 1].
     Raises vbObjectError + 1001 when Cpr is outside [0, 1] or not a number.
 
+Review: PREPAY_PoolRates and PREPAY_RealisedCpr were added on 2026-12-25
+(#238) and are reviewed in the pull request that adds them.
+
+Function PREPAY_PoolRates(ByVal LoanMonths As Variant, ByVal IncludeReneg As Boolean) As Variant
+    Balance-weighted pool SMM, sum P / sum A, of each segment, currency and
+    month end. LoanMonths is a 2-D array with 8 columns, one row per
+    loan-month of the risk set: segment, currency (non-empty text),
+    as_of_date (month end t, a Date or YYYY-MM-DD text), opening_balance
+    (balance at t-1), scheduled_principal, other_change, prepaid_principal
+    (numbers, in the currency of the row) and event (NONE, PARTIAL, FULL,
+    RENEG, DEFAULT, SALE or MATURITY). A = opening_balance -
+    scheduled_principal + max(other_change, 0). NONE, PARTIAL and FULL
+    enter the sums; RENEG enters only when IncludeReneg is True, with
+    P = -other_change (data decision D4); DEFAULT, SALE and MATURITY never
+    enter (D5); a loan-month with A <= 0 is left out. Returns Empty when no
+    loan-month enters, else a 1-based (m x 13) array, one row per pool
+    sorted by segment, currency and month end in binary order: segment,
+    currency, as_of_date (YYYY-MM-DD), available, prepaid, partial, full,
+    reneg (Decimal), loan_months (Long), smm, smm_partial, smm_full,
+    smm_reneg (Double). smm = smm_partial + smm_full + smm_reneg. The
+    amounts are not checked against the data contract.
+    Raises vbObjectError + 1004 for an argument of the wrong form: not a
+    2-D array with 8 columns, a segment or currency that is not non-empty
+    text, an as_of_date that is not a month end, an amount that is not a
+    number or an unknown event.
+
+Function PREPAY_RealisedCpr(ByVal Smms As Variant) As Double
+    CPR realised over n months, 1 - (prod (1 - SMM(t)))^(12/n), never the
+    average of monthly CPRs. Smms is a 1-D array of n >= 1 monthly decimal
+    rates in [0, 1], numbers; returns the annual decimal rate in [0, 1],
+    1 when any rate is 1.
+    Raises vbObjectError + 1004 when Smms is not a non-empty 1-D array of
+    numbers, and vbObjectError + 1001 when a rate is outside [0, 1].
+
 Module PREPAY_Dataset (docs/methodology/DATA_CONTRACT.md; docs/WORKBOOK_CONTRACT.md, W7)
 ---------------------------------------------------------------------------------------
 Review: PREPAY_Import, PREPAY_ImportResult, PREPAY_DatasetRunId and

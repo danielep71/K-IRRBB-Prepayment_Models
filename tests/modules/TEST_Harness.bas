@@ -115,7 +115,7 @@ Private Function CaseIds() As Variant
 '   UNIT-CLEAR-01 runs after DATA-REJECT-01 and leaves the outputs cleared
 '
 ' UPDATED
-'   2026-12-05
+'   2026-12-25
 '------------------------------------------------------------------------------
 
 '------------------------------------------------------------------------------
@@ -123,6 +123,7 @@ Private Function CaseIds() As Variant
 '------------------------------------------------------------------------------
     'Return the cases in run order
         CaseIds = Array("UNIT-HARNESS-01", "RATE-CONV-01", "RATE-CONV-02", "UNIT-RATE-BOUNDS-01", _
+            "RATE-POOL-01", "RATE-POOL-02", "RATE-PERIOD-01", "UNIT-POOL-ARGS-01", _
             "UNIT-CSV-01", "DATA-PARSE-01", "DATA-SHA-01", "DATA-IDENT-01", "DATA-EXPO-01", _
             "DATA-RENEG-01", "DATA-EVENT-01", "DATA-INVALID-01", "DATA-PIT-01", "DATA-VALID-01", _
             "DATA-RECON-01", "DATA-REJECT-01", "UNIT-CLEAR-01")
@@ -162,7 +163,7 @@ Private Sub RunCase(ByVal CaseId As String)
 '   None
 '
 ' UPDATED
-'   2026-12-05
+'   2026-12-25
 '------------------------------------------------------------------------------
 
 '------------------------------------------------------------------------------
@@ -183,6 +184,12 @@ Private Sub RunCase(ByVal CaseId As String)
                 TEST_Rates.TEST_RateConv02
             Case "UNIT-RATE-BOUNDS-01"
                 TEST_Rates.TEST_RateBounds01
+            Case "RATE-POOL-01", "RATE-POOL-02"
+                TEST_Rates.TEST_RatePool CaseId
+            Case "RATE-PERIOD-01"
+                TEST_Rates.TEST_RatePeriod01
+            Case "UNIT-POOL-ARGS-01"
+                TEST_Rates.TEST_PoolArgs01
             Case "UNIT-CSV-01"
                 TEST_Data.TEST_UnitCsv01
             Case "DATA-PARSE-01"
