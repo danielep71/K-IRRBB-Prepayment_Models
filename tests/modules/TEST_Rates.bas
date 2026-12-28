@@ -469,8 +469,9 @@ Public Sub TEST_PoolArgs01()
 '
 ' BEHAVIOR
 '   PREPAY_PoolRates: vbObjectError + 1004 for a scalar, a 1-D array, 7
-'   columns, an amount as text, an empty segment, a date that is not a
-'   month end and an unknown event; Empty when only exits remain; a Date
+'   columns, an amount as text, an empty segment, a control character in
+'   a segment, a date that is not a month end and an unknown event; a
+'   segment above U+8000 accepted; Empty when only exits remain; a Date
 '   month end and a 0-based array accepted.
 '   PREPAY_RealisedCpr: vbObjectError + 1004 for a scalar, an empty array
 '   and a rate as text, vbObjectError + 1001 for -0.01 and 1.01; one month
@@ -517,6 +518,14 @@ Public Sub TEST_PoolArgs01()
         Months = OneMonth("PARTIAL")
         Months(1, 1) = vbNullString
         TEST_Harness.TEST_CheckTrue "pool: empty segment rejected", PoolError(Months) = vbObjectError + 1004
+        Months = OneMonth("PARTIAL")
+        Months(1, 1) = "MTG" & ChrW(9)
+        TEST_Harness.TEST_CheckTrue "pool: control character in segment rejected", _
+            PoolError(Months) = vbObjectError + 1004
+    'Accept a segment with characters at or above U+8000, where AscW is negative
+        Months = OneMonth("PARTIAL")
+        Months(1, 1) = ChrW(&HC8FC&) & ChrW(&HD0DD&)
+        TEST_Harness.TEST_CheckTrue "pool: segment above U+8000 accepted", PoolError(Months) = 0
         Months = OneMonth("PARTIAL")
         Months(1, 3) = "2024-02-28"
         TEST_Harness.TEST_CheckTrue "pool: day not a month end rejected", PoolError(Months) = vbObjectError + 1004

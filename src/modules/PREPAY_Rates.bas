@@ -219,8 +219,9 @@ Public Function PREPAY_PoolRates(ByVal LoanMonths As Variant, ByVal IncludeReneg
 ' ERROR POLICY
 '   Raises vbObjectError + 1004 for an argument of the wrong form: not a
 '   2-D array with 8 columns, a segment or currency that is not non-empty
-'   text, an as_of_date that is not a month end, an amount that is not a
-'   number or an unknown event. Nothing is computed then
+'   text or holds a control character, an as_of_date that is not a month
+'   end, an amount that is not a number or an unknown event. Nothing is
+'   computed then
 '
 ' DEPENDENCIES
 '   Dimensions, CodeOf, MonthEndOf, AmountOf, EventOf, CORE_PoolRates
@@ -491,6 +492,7 @@ Private Function CodeOf(ByRef Value As Variant, ByVal Where As String) As String
 '------------------------------------------------------------------------------
     Dim Text            As String       'Text of the code
     Dim I               As Long         'Character position
+    Dim Code            As Long         'Unsigned UTF-16 code unit of a character
 
 '------------------------------------------------------------------------------
 ' VALIDATE
@@ -499,9 +501,11 @@ Private Function CodeOf(ByRef Value As Variant, ByVal Where As String) As String
         If VarType(Value) <> vbString Then Fail Where & " must be text"
         Text = Value
         If Len(Text) = 0 Then Fail Where & " must not be empty"
-    'Reject a control character, which would break the order of the pools
+    'Reject a control character, which would break the order of the pools;
+    'AscW is signed, so mask it to the unsigned code unit first
         For I = 1 To Len(Text)
-            If AscW(Mid$(Text, I, 1)) < 32 Then Fail Where & " must not hold a control character"
+            Code = AscW(Mid$(Text, I, 1)) And &HFFFF&
+            If Code < 32 Then Fail Where & " must not hold a control character"
         Next I
         CodeOf = Text
 

@@ -33,11 +33,12 @@ Review: PREPAY_PoolRates and PREPAY_RealisedCpr were added on 2026-12-25
 Function PREPAY_PoolRates(ByVal LoanMonths As Variant, ByVal IncludeReneg As Boolean) As Variant
     Balance-weighted pool SMM, sum P / sum A, of each segment, currency and
     month end. LoanMonths is a 2-D array with 8 columns, one row per
-    loan-month of the risk set: segment, currency (non-empty text),
-    as_of_date (month end t, a Date or YYYY-MM-DD text), opening_balance
-    (balance at t-1), scheduled_principal, other_change, prepaid_principal
-    (numbers, in the currency of the row) and event (NONE, PARTIAL, FULL,
-    RENEG, DEFAULT, SALE or MATURITY). A = opening_balance -
+    loan-month of the risk set: segment, currency (non-empty text with no
+    control character below U+0020), as_of_date (month end t, a Date or
+    YYYY-MM-DD text), opening_balance (balance at t-1),
+    scheduled_principal, other_change, prepaid_principal (numbers, in the
+    currency of the row) and event (NONE, PARTIAL, FULL, RENEG, DEFAULT,
+    SALE or MATURITY). A = opening_balance -
     scheduled_principal + max(other_change, 0). NONE, PARTIAL and FULL
     enter the sums; RENEG enters only when IncludeReneg is True, with
     P = -other_change (data decision D4); DEFAULT, SALE and MATURITY never
@@ -50,8 +51,8 @@ Function PREPAY_PoolRates(ByVal LoanMonths As Variant, ByVal IncludeReneg As Boo
     amounts are not checked against the data contract.
     Raises vbObjectError + 1004 for an argument of the wrong form: not a
     2-D array with 8 columns, a segment or currency that is not non-empty
-    text, an as_of_date that is not a month end, an amount that is not a
-    number or an unknown event.
+    text or holds a control character, an as_of_date that is not a month
+    end, an amount that is not a number or an unknown event.
 
 Function PREPAY_RealisedCpr(ByVal Smms As Variant) As Double
     CPR realised over n months, 1 - (prod (1 - SMM(t)))^(12/n), never the
