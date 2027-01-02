@@ -42,8 +42,9 @@ Option Explicit
 '   Tests_Status where possible
 '
 ' DEPENDENCIES
-'   TEST_Rates, TEST_Data, TEST_Import, TEST_ImportAdapter; Excel object
-'   model (Application, ThisWorkbook names Tests_Cases and Tests_Status)
+'   TEST_Rates, TEST_Incentive, TEST_Data, TEST_Import,
+'   TEST_ImportAdapter; Excel object model (Application, ThisWorkbook
+'   names Tests_Cases and Tests_Status)
 '
 ' NOTES
 '   State ownership: writes the Tests_Cases table and Tests_Status.
@@ -54,7 +55,7 @@ Option Explicit
 '   every exit path
 '
 ' UPDATED
-'   2026-12-05
+'   2027-01-02
 '==============================================================================
 
 '------------------------------------------------------------------------------
@@ -115,7 +116,7 @@ Private Function CaseIds() As Variant
 '   UNIT-CLEAR-01 runs after DATA-REJECT-01 and leaves the outputs cleared
 '
 ' UPDATED
-'   2026-12-25
+'   2027-01-02
 '------------------------------------------------------------------------------
 
 '------------------------------------------------------------------------------
@@ -124,6 +125,7 @@ Private Function CaseIds() As Variant
     'Return the cases in run order
         CaseIds = Array("UNIT-HARNESS-01", "RATE-CONV-01", "RATE-CONV-02", "UNIT-RATE-BOUNDS-01", _
             "RATE-POOL-01", "RATE-POOL-02", "RATE-PERIOD-01", "UNIT-POOL-ARGS-01", _
+            "INC-CALC-01", "INC-CURVE-01", "INC-LAG-01", "UNIT-INC-ARGS-01", _
             "UNIT-CSV-01", "DATA-PARSE-01", "DATA-SHA-01", "DATA-IDENT-01", "DATA-EXPO-01", _
             "DATA-RENEG-01", "DATA-EVENT-01", "DATA-INVALID-01", "DATA-PIT-01", "DATA-VALID-01", _
             "DATA-RECON-01", "DATA-REJECT-01", "UNIT-CLEAR-01")
@@ -157,13 +159,14 @@ Private Sub RunCase(ByVal CaseId As String)
 '   case procedure propagates
 '
 ' DEPENDENCIES
-'   TEST_Rates, TEST_Data, TEST_Import, TEST_ImportAdapter, CaseHarness
+'   TEST_Rates, TEST_Incentive, TEST_Data, TEST_Import,
+'   TEST_ImportAdapter, CaseHarness
 '
 ' NOTES
 '   None
 '
 ' UPDATED
-'   2026-12-25
+'   2027-01-02
 '------------------------------------------------------------------------------
 
 '------------------------------------------------------------------------------
@@ -190,6 +193,14 @@ Private Sub RunCase(ByVal CaseId As String)
                 TEST_Rates.TEST_RatePeriod01
             Case "UNIT-POOL-ARGS-01"
                 TEST_Rates.TEST_PoolArgs01
+            Case "INC-CALC-01"
+                TEST_Incentive.TEST_IncCalc01
+            Case "INC-CURVE-01"
+                TEST_Incentive.TEST_IncCurve01
+            Case "INC-LAG-01"
+                TEST_Incentive.TEST_IncLag01
+            Case "UNIT-INC-ARGS-01"
+                TEST_Incentive.TEST_IncArgs01
             Case "UNIT-CSV-01"
                 TEST_Data.TEST_UnitCsv01
             Case "DATA-PARSE-01"

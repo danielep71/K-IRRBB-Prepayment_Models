@@ -15,7 +15,8 @@ Changing this register:
 
 Error numbers are vbObjectError + n, with the module name as source.
 
-Module PREPAY_Rates (docs/methodology/MODEL_CONTRACTS.md, "CPR and SMM")
+Module PREPAY_Rates (docs/methodology/MODEL_CONTRACTS.md, "CPR and SMM",
+"Rate incentive")
 ------------------------------------------------------------------------
 Function PREPAY_CprFromSmm(ByVal Smm As Double) As Double
     CPR = 1 - (1 - SMM)^12. Smm is a monthly decimal rate in [0, 1];
@@ -61,6 +62,67 @@ Function PREPAY_RealisedCpr(ByVal Smms As Variant) As Double
     1 when any rate is 1.
     Raises vbObjectError + 1004 when Smms is not a non-empty 1-D array of
     numbers, and vbObjectError + 1001 when a rate is outside [0, 1].
+
+Review: PREPAY_Incentives, PREPAY_RefinancingRate and PREPAY_TermEnd were
+added on 2027-01-02 (#238) and are reviewed in the pull request that adds
+them. They follow docs/methodology/MODEL_CONTRACTS.md, "Rate incentive".
+
+Function PREPAY_Incentives(ByVal LoanMonths As Variant,
+                           ByVal MarketRates As Variant,
+                           ByVal Series As Variant,
+                           ByVal Margins As Variant) As Variant
+    Rate incentive I = client_rate(t-1) - (R(t-L, T) + m) - penalty of each
+    loan-month with a remaining fixed term, with L = 1 month (decision M4).
+    LoanMonths is a 2-D array with 7 columns: segment, currency, as_of_date
+    (month end t, a Date or YYYY-MM-DD text), client_rate (at t-1, a decimal
+    per annum), term_years (T at t-1, in years, 0 or more), penalty_type
+    (NONE, PCT or MONTHS_INTEREST) and penalty_value (0 or more: a share of
+    principal for PCT, months of interest for MONTHS_INTEREST; Empty or
+    empty text for NONE). MarketRates is a 2-D array with 5 columns:
+    as_of_date (month end), rate_id, currency, tenor_months (positive
+    integer) and rate (a decimal per annum). Series is a 1-D array of the
+    rate_id values of the configured refinancing series. Margins is a 2-D
+    array with 2 columns, segment and margin m (a decimal per annum), one
+    row per segment. Codes are non-empty text with no control character
+    below U+0020. R is interpolated linearly in rate between the configured
+    series of the currency and held flat outside them, as quoted, without a
+    compounding conversion (M3, M19). The penalty is annualised over
+    max(T, 1) years. Market rates dated after t-L are never used. Returns a
+    1-based (n x 5) array in the order of LoanMonths: rate_date (t-L,
+    YYYY-MM-DD), refinancing_rate, margin, penalty and incentive (Double,
+    decimals per annum). The values are not checked against the data
+    contract, and the year fraction that gives T is not stated by the model
+    contract.
+    Raises vbObjectError + 1004 for an argument of the wrong form, a segment
+    without a margin or with two; vbObjectError + 1005 when the curve of a
+    loan-month cannot be formed: a configured series of the currency seen by
+    t-L without a rate at t-L, two rates of one series or two series with
+    one tenor at t-L, or no rate of the currency at t-L.
+
+Function PREPAY_RefinancingRate(ByVal MarketRates As Variant,
+                                ByVal Series As Variant,
+                                ByVal CurrencyCode As String,
+                                ByVal RateDate As Variant,
+                                ByVal TermYears As Double) As Double
+    R(s, T) at the month end s = RateDate (a Date or YYYY-MM-DD text) for a
+    term of TermYears years, 0 or more, with MarketRates and Series as in
+    PREPAY_Incentives. No lag is applied. Returns a decimal per annum as
+    quoted.
+    Raises vbObjectError + 1004 for an argument of the wrong form and
+    vbObjectError + 1005 when the curve cannot be formed, as above at s.
+
+Function PREPAY_TermEnd(ByVal RateType As String,
+                        ByVal MaturityDate As Variant,
+                        ByVal FixedUntil As Variant,
+                        ByVal PeriodStart As Variant) As Variant
+    End of the remaining fixed term of a loan-month from t-1 = PeriodStart, a
+    month end: MaturityDate for FIXED and FixedUntil for RESET in its fixed
+    period, as YYYY-MM-DD; Empty for FLOAT and for RESET past FixedUntil,
+    which have no refinancing incentive. Dates are a Date or YYYY-MM-DD
+    text; FixedUntil is read for RESET only.
+    Raises vbObjectError + 1004 for an unknown rate type or a date of the
+    wrong form, and vbObjectError + 1005 for RESET with PeriodStart equal to
+    FixedUntil, which the model contract does not decide.
 
 Module PREPAY_Dataset (docs/methodology/DATA_CONTRACT.md; docs/WORKBOOK_CONTRACT.md, W7)
 ---------------------------------------------------------------------------------------

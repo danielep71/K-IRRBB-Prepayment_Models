@@ -278,7 +278,7 @@ Public Sub TEST_RatePool(ByVal CaseId As String)
 '
 ' DEPENDENCIES
 '   PREPAY_PoolRates, TEST_Expected, TEST_Harness, LoanMonthsOf, PoolRow,
-'   Exact, Fraction, Tol
+'   TEST_Exact, TEST_Fraction, Tol
 '
 ' NOTES
 '   The sums are compared as Decimals; the SMMs as Doubles, the expected
@@ -332,13 +332,14 @@ Public Sub TEST_RatePool(ByVal CaseId As String)
                         If Len(TEST_Expected.TEST_Kind(CaseId, Pool & "/" & Names(C - 4))) > 0 Then
                             If C <= 8 Then
                                 TEST_Harness.TEST_CheckTrue Label & Key & " " & Names(C - 4), _
-                                    Pools(Row, C) = Exact(TEST_Expected.TEST_Value(CaseId, Pool & "/" & Names(C - 4)))
+                                    Pools(Row, C) = TEST_Exact(TEST_Expected.TEST_Value(CaseId, _
+                                        Pool & "/" & Names(C - 4)))
                             ElseIf C = 9 Then
                                 TEST_Harness.TEST_CheckEqual Label & Key & " loan_months", CStr(Pools(Row, C)), _
                                     TEST_Expected.TEST_Value(CaseId, Pool & "/loan_months")
                             Else
                                 TEST_Harness.TEST_CheckNear Label & Key & " " & Names(C - 4), Pools(Row, C), _
-                                    Fraction(TEST_Expected.TEST_Value(CaseId, Pool & "/" & Names(C - 4))), Tol()
+                                    TEST_Fraction(TEST_Expected.TEST_Value(CaseId, Pool & "/" & Names(C - 4))), Tol()
                             End If
                         End If
                     Next C
@@ -346,8 +347,8 @@ Public Sub TEST_RatePool(ByVal CaseId As String)
                         Pools(Row, 11) + Pools(Row, 12) + Pools(Row, 13), Tol()
                     If Len(TEST_Expected.TEST_Kind(CaseId, Pool & "/mean_of_loan_smms")) > 0 Then
                         TEST_Harness.TEST_CheckTrue Label & Key & " SMM is not the mean of loan SMMs", _
-                            Abs(Pools(Row, 10) - Fraction(TEST_Expected.TEST_Value(CaseId, Pool & "/mean_of_loan_smms"))) _
-                            > Val("1E-6")
+                            Abs(Pools(Row, 10) - TEST_Fraction(TEST_Expected.TEST_Value(CaseId, _
+                                Pool & "/mean_of_loan_smms"))) > Val("1E-6")
                     End If
                 End If
             Next I
@@ -384,7 +385,7 @@ Public Sub TEST_RatePeriod01()
 '
 ' DEPENDENCIES
 '   PREPAY_RealisedCpr, PREPAY_CprFromSmm, TEST_Expected, TEST_Harness,
-'   FixtureLines, Exact, Tol
+'   TEST_FixtureLines, TEST_Exact, Tol
 '
 ' NOTES
 '   The expected values have 40 significant digits; Val rounds them to
@@ -416,11 +417,11 @@ Public Sub TEST_RatePeriod01()
 ' READ FIXTURE
 '------------------------------------------------------------------------------
     'Read the SMM of every month after the header
-        Count = FixtureLines(PERIOD & "/monthly_smm.csv", Lines) - 1
+        Count = TEST_FixtureLines(PERIOD & "/monthly_smm.csv", Lines) - 1
         ReDim Smms(1 To Count)
         For I = 1 To Count
             Fields = CORE_SplitFields(Lines(I + 1))
-            Smms(I) = CDbl(Exact(CStr(Fields(1))))
+            Smms(I) = CDbl(TEST_Exact(CStr(Fields(1))))
         Next I
 
 '------------------------------------------------------------------------------
@@ -620,10 +621,10 @@ Private Function LoanMonthsOf(ByVal Path As String) As Variant
 '   its nine fields
 '
 ' ERROR POLICY
-'   Raises vbObjectError + 5 (Exact) for an amount that is not a decimal
+'   Raises vbObjectError + 5 (TEST_Exact) for an amount that is not a decimal
 '
 ' DEPENDENCIES
-'   FixtureLines, CORE_SplitFields, Exact
+'   TEST_FixtureLines, CORE_SplitFields, TEST_Exact
 '
 ' NOTES
 '   The header is not checked; the Python reference checks it
@@ -648,7 +649,7 @@ Private Function LoanMonthsOf(ByVal Path As String) As Variant
 ' READ
 '------------------------------------------------------------------------------
     'Read every line after the header, dropping loan_id
-        N = FixtureLines(Path, Lines) - 1
+        N = TEST_FixtureLines(Path, Lines) - 1
         ReDim Months(1 To N, 1 To 8)
         For R = 1 To N
             Fields = CORE_SplitFields(Lines(R + 1))
@@ -656,7 +657,7 @@ Private Function LoanMonthsOf(ByVal Path As String) As Variant
             Months(R, 2) = CStr(Fields(2))
             Months(R, 3) = CStr(Fields(3))
             For C = 4 To 7
-                Months(R, C) = Exact(CStr(Fields(C)))
+                Months(R, C) = TEST_Exact(CStr(Fields(C)))
             Next C
             Months(R, 8) = CStr(Fields(8))
         Next R
@@ -664,7 +665,7 @@ Private Function LoanMonthsOf(ByVal Path As String) As Variant
 
 End Function
 
-Private Function FixtureLines(ByVal Path As String, ByRef Lines() As String) As Long
+Public Function TEST_FixtureLines(ByVal Path As String, ByRef Lines() As String) As Long
 
 '
 '------------------------------------------------------------------------------
@@ -673,13 +674,41 @@ Private Function FixtureLines(ByVal Path As String, ByRef Lines() As String) As 
 ' PURPOSE
 '   Splits a fixture of the test build into lines; returns their number
 '
+' WHY THIS EXISTS
+'   The tests read the committed fixtures from the generated module, never
+'   from disk (workbook contract W10); TEST_Incentive reads them here too
+'
+' INPUTS
+'   Path
+'     Fixture path under tests/fixtures
+'
+'   Lines
+'     Set to the lines, 1-based, header first
+'
+' RETURNS
+'   The number of lines
+'
+' BEHAVIOR
+'   Decodes the bytes of the fixture, then splits them
+'
+' ERROR POLICY
+'   Raises vbObjectError + 1 (TEST_Fixtures) for an unknown path
+'
+' DEPENDENCIES
+'   TEST_Fixtures.TEST_FixtureBytes, CORE_SplitLines
+'
+' NOTES
+'   None
+'
 ' UPDATED
-'   2026-12-25
+'   2027-01-02
 '------------------------------------------------------------------------------
 
 '------------------------------------------------------------------------------
 ' DECLARE
 '------------------------------------------------------------------------------
+    Const PROC_NAME     As String = "TEST_Rates.TEST_FixtureLines"
+
     Dim Data()          As Byte         'Bytes of the fixture
     Dim Ascii()         As Boolean      'True for each ASCII line
     Dim Length          As Long         'Bytes of the fixture
@@ -689,7 +718,7 @@ Private Function FixtureLines(ByVal Path As String, ByRef Lines() As String) As 
 '------------------------------------------------------------------------------
     'Split the bytes of the fixture
         Data = TEST_Fixtures.TEST_FixtureBytes(Path, Length)
-        FixtureLines = CORE_SplitLines(Data, Length, Lines, Ascii)
+        TEST_FixtureLines = CORE_SplitLines(Data, Length, Lines, Ascii)
 
 End Function
 
@@ -723,7 +752,7 @@ Private Function PoolRow(ByRef Pools As Variant, ByVal Key As String) As Long
 
 End Function
 
-Private Function Exact(ByVal Text As String) As Variant
+Public Function TEST_Exact(ByVal Text As String) As Variant
 
 '
 '------------------------------------------------------------------------------
@@ -732,17 +761,37 @@ Private Function Exact(ByVal Text As String) As Variant
 ' PURPOSE
 '   Returns the Decimal value of a decimal text of up to 28 decimals
 '
+' WHY THIS EXISTS
+'   Fixtures and expected files state decimals as text; they are read
+'   without the host locale
+'
+' INPUTS
+'   Text
+'     A decimal such as -0.0125
+'
+' RETURNS
+'   The value, a Decimal
+'
+' BEHAVIOR
+'   Parses Text with CORE_ParseDecimal
+'
 ' ERROR POLICY
 '   Raises vbObjectError + 5 when Text is not a decimal
 '
+' DEPENDENCIES
+'   CORE_ParseDecimal
+'
+' NOTES
+'   None
+'
 ' UPDATED
-'   2026-12-25
+'   2027-01-02
 '------------------------------------------------------------------------------
 
 '------------------------------------------------------------------------------
 ' DECLARE
 '------------------------------------------------------------------------------
-    Const PROC_NAME     As String = "TEST_Rates.Exact"
+    Const PROC_NAME     As String = "TEST_Rates.TEST_Exact"
 
     Dim V               As Variant      'Parsed value
 
@@ -753,11 +802,11 @@ Private Function Exact(ByVal Text As String) As Variant
         If Not CORE_ParseDecimal(Text, 28, V) Then
             Err.Raise vbObjectError + 5, "TEST_Rates", "Not a decimal: " & Text
         End If
-        Exact = V
+        TEST_Exact = V
 
 End Function
 
-Private Function Fraction(ByVal Text As String) As Double
+Public Function TEST_Fraction(ByVal Text As String) As Double
 
 '
 '------------------------------------------------------------------------------
@@ -767,16 +816,37 @@ Private Function Fraction(ByVal Text As String) As Double
 '   Returns the Double value of "a/b" or of a plain decimal of an expected
 '   file
 '
+' WHY THIS EXISTS
+'   The expected files hold exact rationals, which a decimal would round
+'
+' INPUTS
+'   Text
+'     "a/b" or a decimal
+'
+' RETURNS
+'   The value, a Double
+'
+' BEHAVIOR
+'   Divides the Double value of a by that of b
+'
 ' ERROR POLICY
-'   Raises vbObjectError + 5 (Exact) for a part that is not a decimal
+'   Raises vbObjectError + 5 (TEST_Exact) for a part that is not a decimal
+'
+' DEPENDENCIES
+'   TEST_Exact
+'
+' NOTES
+'   None
 '
 ' UPDATED
-'   2026-12-25
+'   2027-01-02
 '------------------------------------------------------------------------------
 
 '------------------------------------------------------------------------------
 ' DECLARE
 '------------------------------------------------------------------------------
+    Const PROC_NAME     As String = "TEST_Rates.TEST_Fraction"
+
     Dim Slash           As Long         'Position of the "/", 0 when none
 
 '------------------------------------------------------------------------------
@@ -785,9 +855,9 @@ Private Function Fraction(ByVal Text As String) As Double
     'Divide numerator by denominator, or read the decimal
         Slash = InStr(1, Text, "/", vbBinaryCompare)
         If Slash = 0 Then
-            Fraction = CDbl(Exact(Text))
+            TEST_Fraction = CDbl(TEST_Exact(Text))
         Else
-            Fraction = CDbl(Exact(Left$(Text, Slash - 1))) / CDbl(Exact(Mid$(Text, Slash + 1)))
+            TEST_Fraction = CDbl(TEST_Exact(Left$(Text, Slash - 1))) / CDbl(TEST_Exact(Mid$(Text, Slash + 1)))
         End If
 
 End Function
